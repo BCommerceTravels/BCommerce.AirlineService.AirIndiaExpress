@@ -11,7 +11,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
         private const string RepriceOperation = "reprice";
 
         /// <summary>
-        /// Reprice through <c>bookings/quote</c>, one quote per journey (design doc §6). The confirmed fare is returned with
+        /// Reprice through <c>bookings/quote</c>, one quote per journey (design doc §6), then AIX's free baggage allowance for
+        /// the sold journeys (trip/sell + baggageAllowances on the same session). The confirmed fare is returned with
         /// RAW supplier amounts; the reprice handler prices it and flags a price change by comparing totals. Anything that
         /// does not confirm exactly the cached journeys fails closed with "search again".
         /// The interface carries no cancellation token; each call has its own deadline. No booking is opened.
@@ -50,6 +51,18 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 return Refused("the quoted journeys could not be built into a result", results, sessionId);
             }
 
+            // A FareOffers tier: the quote prices the fare only, so the tier's bundles are added as it offered them (§12).
+            if (key.Journeys.Any(j => j.HasBundle))
+            {
+                if (!AirIndiaExpressBundleMapper.TryAddBundles(repriced, key, context.Pricing, out var bundleReason))
+                {
+                    return Refused(bundleReason, results, sessionId);
+                }
+
+                AirIndiaExpressBundleMapper.CopyLabels(results, repriced);
+            }
+
+            await AddBaggageAllowanceAsync(session, key, repriced, sessionId).ConfigureAwait(false);
             repriced.JourneySellKey = results.JourneySellKey;
             // The booking pays against exactly this confirmed total (design doc §9); the API keeps this result in the session.
             repriced.TransactionIdentifier = new AirIndiaExpressSellKey
@@ -70,8 +83,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
         /// <summary>The search's passengers and currency; a round trip is a result with two journeys (as search builds it).</summary>
         private RepriceContext RepriceContextFor(SearchRequest request, AirIndiaExpressSearchSettings settings, int journeyCount)
         {
-            const int roundTripJourneys = 2;
-            var pricing = new PricingContext(Math.Max(1, request.AdultCount), Math.Max(0, request.ChildCount), journeyCount == roundTripJourneys);
+            var pricing = PricingFor(request, journeyCount);
             var mappingContext = new SearchMappingContext(request, settings, settings.Currency, providerSessionData?.AgentCurrency, ResolveAirport);
             return new RepriceContext(mappingContext, pricing, Math.Max(0, request.InfantCount));
         }

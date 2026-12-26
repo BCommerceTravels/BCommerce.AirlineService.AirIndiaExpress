@@ -21,6 +21,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
         internal const string TripSellOperation = "TripSell";
         internal const string SsrAvailabilityOperation = "SsrAvailability";
         internal const string SeatMapOperation = "SeatMap";
+        internal const string BundleAvailabilityOperation = "BundleAvailability";
+        internal const string BaggageAllowancesOperation = "BaggageAllowances";
 
         private readonly NavitaireTransport _transport;
         private readonly ILogger _logger;
@@ -80,6 +82,24 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             var answer = await _transport.GetAsync(call, cancellationToken).ConfigureAwait(false);
             return ReadData<List<NavitaireSeatMapEntry?>>(call, answer);
         }
+
+        /// <summary>The free allowances of the sold booking, by passenger key; null when the call fails.</summary>
+        internal async Task<Dictionary<string, List<NavitaireBaggageAllowance?>?>?> BaggageAllowancesAsync(string baseUrl, NavitaireSession session, string? sessionId,
+            CancellationToken cancellationToken)
+        {
+            var call = new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.BaggageAllowancesPath}", session, BaggageAllowancesOperation, AirIndiaExpressConstants.ExtrasTimeout,
+                sessionId);
+            var answer = await _transport.GetAsync(call, cancellationToken).ConfigureAwait(false);
+            return ReadData<Dictionary<string, List<NavitaireBaggageAllowance?>?>>(call, answer);
+        }
+
+        /// <summary>The bundles on sale on one sold journey (design doc §12); null when the call fails.</summary>
+        internal Task<List<NavitaireBundleOffer?>?> BundleAvailabilityAsync(string baseUrl, NavitaireSession session, NavitaireBundleAvailabilityRequest request,
+            string? sessionId, CancellationToken cancellationToken) =>
+            PostForDataAsync<List<NavitaireBundleOffer?>>(
+                new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.BundleAvailabilityPath}", session, BundleAvailabilityOperation, AirIndiaExpressConstants.ExtrasTimeout,
+                    sessionId),
+                NavitaireTransport.Serialize(request), cancellationToken);
 
         private async Task<T?> PostForDataAsync<T>(NavitaireCall call, string body, CancellationToken cancellationToken) where T : class
         {

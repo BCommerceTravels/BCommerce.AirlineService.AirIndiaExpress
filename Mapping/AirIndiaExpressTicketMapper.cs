@@ -32,7 +32,10 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                 PtcDetail = PtcRows(itinerary, p)
             }).ToArray();
 
-        /// <summary>One fare row per segment (never null: the API's booking save adds every ticket's rows).</summary>
+        /// <summary>
+        /// One fare row per segment (never null: the API's booking save adds every ticket's rows), with the segment's check-in and
+        /// cabin allowance as repriced (baggageAllowances), so the saved booking shows them.
+        /// </summary>
         internal static List<SegmentPTCDetail> PtcRows(FlightItinerary itinerary, FlightPassenger passenger) =>
             (itinerary.Segments ?? Array.Empty<FlightInfo>()).Where(s => s != null).Select(s => new SegmentPTCDetail
             {
@@ -41,8 +44,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                 FareBasis = string.Empty,
                 NVA = s.Origin?.AirportCode ?? string.Empty,
                 NVB = s.Destination?.AirportCode ?? string.Empty,
-                Baggage = string.Empty,
-                CarryOnBaggage = string.Empty
+                Baggage = s.DefaultBaggage ?? string.Empty,
+                CarryOnBaggage = s.CarryOnBaggage ?? string.Empty
             }).ToList();
 
         private static string PaxType(PassengerType type) => type switch

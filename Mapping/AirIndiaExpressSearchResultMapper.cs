@@ -234,12 +234,13 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             departureUtc is { } departure && arrivalUtc is { } arrival && arrival > departure ? arrival - departure : TimeSpan.Zero;
 
         /// <summary>
-        /// The check-in allowance of each segment in journey order, comma-separated, as the API's BuildBaggageCodes reads it
-        /// for an LCC ("0" when the product class has no configured allowance: shown "As Per Airline Policy").
+        /// The check-in allowance of each segment, as the API's BuildBaggageCodes reads it for an LCC: journeys split by "|",
+        /// the segments of one journey by "," ("0" when the product class has no configured allowance: shown "As Per Airline
+        /// Policy"). Reprice replaces it with AIX's confirmed allowance (baggageAllowances).
         /// </summary>
         internal static string BaggageList(IReadOnlyList<PricedJourney> journeys, IReadOnlyDictionary<string, string> allowances) =>
-            string.Join(",", journeys.SelectMany(j => j.SegmentFares).Select(f =>
-                allowances.TryGetValue((f.ProductClass ?? string.Empty).Trim(), out var allowance) ? allowance : NoAllowance));
+            string.Join(AirIndiaExpressBaggageAllowanceMapper.JourneySeparator, journeys.Select(j => string.Join(AirIndiaExpressBaggageAllowanceMapper.SegmentSeparator,
+                j.SegmentFares.Select(f => allowances.TryGetValue((f.ProductClass ?? string.Empty).Trim(), out var allowance) ? allowance : NoAllowance))));
 
         private static AirIndiaExpressSellKey SellKey(IReadOnlyList<PricedJourney> journeys) => new()
         {

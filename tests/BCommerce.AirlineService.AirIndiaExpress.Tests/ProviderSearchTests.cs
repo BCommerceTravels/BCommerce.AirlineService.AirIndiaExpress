@@ -148,7 +148,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         {
             var provider = Provider();
 
-            Assert.Equal(BCommerce.Shared.BookingSource.AirAsia, provider.ProviderType);
+            Assert.Equal(BCommerce.Shared.BookingSource.AirIndiaExpressIntl, provider.ProviderType);
             Assert.IsType<BCommerce.Shared.Infra.Handler.ApiErrorResponse>(await provider.GetFareOptions(new BCommerce.Shared.SearchResult()));
             Assert.Empty(_handler.Requests);
         }

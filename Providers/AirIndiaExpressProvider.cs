@@ -238,8 +238,6 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
         private static Task<ApiResponseHandler> NotAvailable(string operation) =>
             Task.FromResult<ApiResponseHandler>(new ApiErrorResponse($"Air India Express: {operation} is not available yet."));
 
-        public Task<ApiResponseHandler> GetFareOptions(SearchResult results) => NotAvailable("fare options");
-
         public Task<List<object>> RetrieveItineraryObject(string pnr) => Task.FromResult(new List<object>());
 
         public Task<ApiResponseHandler> ImportURObject(string pnr) => NotAvailable("import");

@@ -4,14 +4,18 @@ using BCommerce.Shared.DTOs;
 
 namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
 {
-    /// <summary>The supplier settings search uses besides the login (design doc §5).</summary>
+    /// <summary>
+    /// The supplier settings search uses besides the login (design doc §5), and the optional display names of bundles by
+    /// code (design doc §12; empty or null: AIX's own names are used).
+    /// </summary>
     internal sealed record AirIndiaExpressSearchSettings(
         string Currency,
         IReadOnlyList<string> FareTypes,
         IReadOnlyList<string> ProductClasses,
         string? PromoCode,
         IReadOnlyDictionary<string, string> BaggageByProductClass,
-        int? ResultCount)
+        int? ResultCount,
+        IReadOnlyDictionary<string, string>? BundleNames = null)
     {
         private const char ListSeparator = ',';
         private const char PairSeparator = ':';
@@ -32,7 +36,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                 CodeList(Get(config, AirIndiaExpressConfigKeys.ProductClasses)) ?? AirIndiaExpressConfigKeys.DefaultProductClasses,
                 Get(config, AirIndiaExpressConfigKeys.PromoCode)?.Trim() is { Length: > 0 } promo ? promo : null,
                 BaggageMap(Get(config, AirIndiaExpressConfigKeys.BaggageByProductClass)),
-                int.TryParse(Get(config, AirIndiaExpressConfigKeys.ResultCount), NumberStyles.Integer, CultureInfo.InvariantCulture, out var count) && count > 0 ? count : null);
+                int.TryParse(Get(config, AirIndiaExpressConfigKeys.ResultCount), NumberStyles.Integer, CultureInfo.InvariantCulture, out var count) && count > 0 ? count : null,
+                BaggageMap(Get(config, AirIndiaExpressConfigKeys.BundleNames)));
         }
 
         private static string? Get(IDictionary<string, string>? config, string key) =>

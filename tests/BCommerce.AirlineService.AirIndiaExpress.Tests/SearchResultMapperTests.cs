@@ -43,7 +43,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Equal((4995d, 4426d, 569d), (result.TotalFare, result.BaseFare, result.Tax));
             Assert.Equal(("INR", 4995m, 4426m, 569m, 1m), (result.Price.SupplierCurrency, result.Price.SupplierPrice, result.Price.SupBaseFare, result.Price.SupBaseTax, result.Price.RateOfExchange));
             Assert.Equal("AED", result.Currency);
-            Assert.Equal((BookingSource.AirAsia, "AirAsia", "I5", "I5"), (result.ResultBookingSource, result.SourceName, result.Airline, result.ValidatingAirline));
+            Assert.Equal((BookingSource.AirIndiaExpressIntl, "AirIndiaExpressIntl", "I5", "I5"), (result.ResultBookingSource, result.SourceName, result.Airline, result.ValidatingAirline));
             Assert.True(result.IsLCC);
             Assert.True(result.NonRefundable);
             Assert.Equal("Economy Sale Fare", result.FareType);
@@ -121,8 +121,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         {
             var results = Map(RoundTripAnswer(), Return(), new PricingContext(1, 0, true), trips: 2, baggage: "EP:15,EC:20 Kg");
 
-            Assert.Equal("15,20 Kg", results[0].BaggageIncludedInFare);
-            Assert.Equal("0,0", Map(RoundTripAnswer(), Return(), new PricingContext(1, 0, true), trips: 2)[0].BaggageIncludedInFare);
+            // Journeys split by "|": the API's BuildBaggageCodes reads an LCC's one-segment journeys as Split('|')[journey].
+            Assert.Equal("15|20 Kg", results[0].BaggageIncludedInFare);
+            Assert.Equal("0|0", Map(RoundTripAnswer(), Return(), new PricingContext(1, 0, true), trips: 2)[0].BaggageIncludedInFare);
         }
 
         [Fact]

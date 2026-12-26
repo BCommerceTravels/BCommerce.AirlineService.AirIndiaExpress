@@ -69,5 +69,18 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
 
         [JsonPropertyName("fk")]
         public string FareAvailabilityKey { get; init; } = string.Empty;
+
+        /// <summary>The bundle a FareOffers tier adds on this journey (design doc §12); null for the plain fare.</summary>
+        [JsonPropertyName("b")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? BundleCode { get; init; }
+
+        /// <summary>The bundle's price for one passenger, by type code (ADT, CHD), as AIX offered it.</summary>
+        [JsonPropertyName("bp")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, decimal>? BundlePrices { get; init; }
+
+        [JsonIgnore]
+        internal bool HasBundle => !string.IsNullOrWhiteSpace(BundleCode);
     }
 }

@@ -87,10 +87,11 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             return await CommitAsync(run, prepared.BalanceDue).ConfigureAwait(false);
         }
 
-        /// <summary>Steps 2–7: sale, contacts, passengers, infants, extras, then the balance check. Nothing is paid.</summary>
+        /// <summary>Steps 2–7: sale (with any bundles), contacts, passengers, infants, extras, then the balance check. Nothing is paid.</summary>
         private async Task<(decimal BalanceDue, string? Problem)> PrepareAsync(BookingRun run)
         {
             var problem = await SellAsync(run).ConfigureAwait(false)
+                ?? await SellBundlesAsync(run).ConfigureAwait(false)
                 ?? await AddContactsAsync(run).ConfigureAwait(false)
                 ?? await AddPassengersAsync(run).ConfigureAwait(false)
                 ?? await SellSsrsAsync(run).ConfigureAwait(false)

@@ -27,6 +27,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
         internal const string PassengerOperation = "Passenger";
         internal const string InfantOperation = "Infant";
         internal const string SellSsrOperation = "SellSsr";
+        internal const string SellBundleOperation = "SellBundle";
         internal const string SeatAssignmentOperation = "SeatAssignment";
         internal const string BookingInStateOperation = "BookingInState";
         internal const string PaymentOperation = "Payment";
@@ -46,6 +47,11 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
 
         internal Task<NavitaireStep> SellSsrAsync(string baseUrl, NavitaireSession session, string ssrKey, NavitaireSellSsrRequest request, string? sessionId) =>
             PostStepAsync(Step(baseUrl, $"{AirIndiaExpressConstants.SellSsrPath}/{Uri.EscapeDataString(ssrKey)}", session, SellSsrOperation, sessionId), request);
+
+        /// <summary>Sells a bundle on one journey of the booking in state, for the given passengers (design doc §12).</summary>
+        internal Task<NavitaireStep> SellBundleAsync(string baseUrl, NavitaireSession session, string journeyKey, NavitaireSellBundleRequest request, string? sessionId) =>
+            PostStepAsync(Step(baseUrl, $"{AirIndiaExpressConstants.BundleJourneysPath}/{Uri.EscapeDataString(journeyKey)}/{AirIndiaExpressConstants.BundleSuffix}",
+                session, SellBundleOperation, sessionId), request);
 
         internal Task<NavitaireStep> AssignSeatAsync(string baseUrl, NavitaireSession session, string passengerKey, string unitKey, NavitaireSeatAssignmentRequest request,
             string? sessionId) =>

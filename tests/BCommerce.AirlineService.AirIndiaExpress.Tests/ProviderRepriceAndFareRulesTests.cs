@@ -63,7 +63,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
 
             var repriced = (SearchResult)Assert.IsType<ApiOkResponse>(await provider.RePrice(cached)).Result;
 
-            var quote = Handler.Requests[^1];
+            // Search quoted the infant too; reprice then sells the journey for its baggage allowance, so take the last quote.
+            var quote = Handler.Requests.Last(r => r.Uri.EndsWith("/api/nsk/v2/bookings/quote", StringComparison.Ordinal));
             Assert.Contains("\"ssrCode\":\"INFT\"", quote.Body);
             Assert.Contains("\"identifier\":\"314\"", quote.Body);
             Assert.Equal(4995d + 1200d, repriced.TotalFare);
@@ -179,12 +180,15 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         {
             var (provider, cached) = await SearchedOneWay();
             Handler.Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, OutboundQuote())
+                .Enqueue(HttpStatusCode.OK, ExtrasTestData.TripSell((ExtrasTestData.Adult1, "ADT")))
+                .Enqueue(HttpStatusCode.OK, BaggageAllowanceTestData.Allowances((ExtrasTestData.Adult1, new[] { BaggageAllowanceTestData.Row("J314", ExtrasTestData.Adult1, "STND", 15) })))
                 .Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, "{\"data\":\"Rule\"}");
 
             await provider.RePrice(cached);
             await provider.GetFareRuleList(cached);
 
             Assert.Contains(_harness.Archive, entry => entry.Path.Contains("/RepriceQuoteRequest_"));
+            Assert.Contains(_harness.Archive, entry => entry.Path.Contains("/BaggageAllowancesResponse_"));
             Assert.Contains(_harness.Archive, entry => entry.Path.Contains("/FareRulesResponse_"));
             Assert.All(_harness.Archive, entry =>
             {

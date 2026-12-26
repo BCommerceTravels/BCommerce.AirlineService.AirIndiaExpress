@@ -7,10 +7,10 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Common
     {
         /// <summary>
         /// The platform source of AIX results, and so the supplier row name the Airline API matches (SupplierName ==
-        /// BookingSource.ToString()). AirAsia (36, "I5") is the only I5 value in the published BCommerce.Shared; whether
-        /// to keep it or add a new value is an owner decision (design doc §11). Change it here only.
+        /// BookingSource.ToString(), so the row is named "AirIndiaExpressIntl"); a search asks for it with the source code
+        /// "IX" (its Description). Owner decision 2026-12-26 (design doc §11). Change it here only.
         /// </summary>
-        internal const BookingSource Source = BookingSource.AirAsia;
+        internal const BookingSource Source = BookingSource.AirIndiaExpressIntl;
 
         /// <summary>AIX's IATA carrier code.</summary>
         internal const string CarrierCode = "I5";
@@ -46,8 +46,22 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Common
 
         internal const string SeatMapQuery = "?IncludePropertyLookup=true";
 
-        /// <summary>Deadline of each extras call (trip/sell, SSR availability, seat map).</summary>
+        /// <summary>Deadline of each extras call (trip/sell, SSR availability, seat map, bundle availability).</summary>
         internal static readonly TimeSpan ExtrasTimeout = TimeSpan.FromSeconds(20);
+
+        /// <summary>Bundles on sale for one journey of the booking in state (design doc §12; sample 9.4).</summary>
+        /// <summary>The free cabin and check-in allowance of the booking in state, per passenger and journey (spec §3.14).</summary>
+        internal const string BaggageAllowancesPath = "api/nsk/v1/booking/baggageAllowances";
+
+        internal const string BundleAvailabilityPath = "api/nsk/v1/booking/bundle/availability";
+
+        /// <summary>Sells a bundle on one journey: POST {path}/{journeyKey}/{suffix} (sample 9.5).</summary>
+        internal const string BundleJourneysPath = "api/nsk/v1/booking/journeys";
+
+        internal const string BundleSuffix = "bundles";
+
+        /// <summary>The point-of-sale country the bundle samples send (AIX sells in India).</summary>
+        internal const string BundleResidentCountry = "IN";
 
         // Booking (design doc §9): the booking in state is filled, paid and committed in one session.
 

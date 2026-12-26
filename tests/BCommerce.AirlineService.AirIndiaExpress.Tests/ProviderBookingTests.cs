@@ -353,6 +353,67 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Single(Handler.Requests);
         }
 
+        /// <summary>A repriced FareOffers tier: J314 with the Xtra Pack (900 per adult), confirmed at fare + bundle.</summary>
+        private static string BundleKey(decimal bundlePrice = 900m) => new AirIndiaExpressSellKey
+        {
+            Journeys = new List<AirIndiaExpressJourneySellKey>
+            {
+                new() { JourneyKey = "J314", FareAvailabilityKey = "F-EP", BundleCode = "VLPL", BundlePrices = new Dictionary<string, decimal> { ["ADT"] = bundlePrice } }
+            },
+            Total = ConfirmedFare + bundlePrice,
+            Currency = "INR"
+        }.Format();
+
+        [Fact]
+        public async Task A_tier_sells_its_bundle_right_after_the_sale_and_pays_fare_plus_bundle()
+        {
+            Sold().Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done);
+            Confirmed(ConfirmedFare + 900m);
+
+            var response = (BookingResponse)Assert.IsType<ApiOkResponse>(await Book(Provider(), OneWay(), BundleKey())).Result;
+
+            Assert.Equal(new[]
+            {
+                "POST /api/nsk/v1/token",
+                "POST /api/nsk/v4/trip/sell",
+                "POST /api/nsk/v1/booking/journeys/J314/bundles",
+                "POST /api/nsk/v1/booking/contacts",
+                $"PUT /api/nsk/v3/booking/passengers/{Adult1}",
+                "GET /api/nsk/v1/booking",
+                "POST /api/nsk/v4/booking/payments",
+                "POST /api/nsk/v3/booking",
+                "GET /api/nsk/v1/booking"
+            }, Paths());
+            var bundle = Handler.Requests[2].Body;
+            Assert.Contains("\"bundleCode\":\"VLPL\"", bundle);
+            Assert.Contains($"\"passengerKeys\":[\"{Adult1}\"]", bundle);
+            Assert.Contains("\"forceWaveOnSell\":false", bundle);
+            Assert.Contains("\"currencyCode\":\"INR\"", bundle);
+            Assert.Equal(ProviderHarness.Token, Handler.Requests[2].Authorization);
+            Assert.Contains("\"amount\":5895", Handler.Requests[6].Body);
+            Assert.Equal((BookingResponseStatus.Successful, Pnr), (response.Status, response.PNR));
+        }
+
+        [Fact]
+        public async Task A_refused_bundle_sale_stops_the_booking_before_anything_is_paid()
+        {
+            Sold().Enqueue(HttpStatusCode.BadRequest, Refusal("nsk:Bundle:NotAvailable"));
+
+            var error = Assert.IsType<ApiErrorResponse>(await Book(Provider(), OneWay(), BundleKey()));
+
+            Assert.Equal(AirIndiaExpressProvider.BundleNotAvailableMessage, error.Error);
+            Assert.Equal(3, Handler.Requests.Count);
+        }
+
+        [Fact]
+        public async Task A_bundle_priced_differently_at_aix_is_a_price_change_and_nothing_is_paid()
+        {
+            Sold().Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Booking(ConfirmedFare + 1100m));
+
+            Assert.Equal(AirIndiaExpressProvider.PriceChangedMessage, Assert.IsType<ApiErrorResponse>(await Book(Provider(), OneWay(), BundleKey())).Error);
+            Assert.DoesNotContain(Handler.Requests, r => r.Uri.Contains("/payments"));
+        }
+
         [Fact]
         public async Task A_sale_that_does_not_hold_the_passengers_is_refused()
         {
