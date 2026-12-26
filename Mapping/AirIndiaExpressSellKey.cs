@@ -1,0 +1,73 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
+{
+    /// <summary>
+    /// What <c>SearchResult.JourneySellKey</c> carries for AIX: the dotREZ journey and fare keys of each journey, in trip
+    /// order. Trip/sell (extras, booking) sends exactly these. JSON, because dotREZ keys use '-', '_' and '~'. A repriced key
+    /// also carries the confirmed total (<see cref="Total"/>), which the booking pays against.
+    /// </summary>
+    internal sealed class AirIndiaExpressSellKey
+    {
+        private const int CurrentVersion = 1;
+
+        [JsonPropertyName("v")]
+        public int Version { get; init; } = CurrentVersion;
+
+        [JsonPropertyName("j")]
+        public List<AirIndiaExpressJourneySellKey> Journeys { get; init; } = new();
+
+        /// <summary>
+        /// The supplier total RePrice confirmed (all passengers and infants), carried to Booking in
+        /// <c>SearchResult.TransactionIdentifier</c>; null on a search key (design doc §9).
+        /// </summary>
+        [JsonPropertyName("t")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public decimal? Total { get; init; }
+
+        /// <summary>The currency of <see cref="Total"/>.</summary>
+        [JsonPropertyName("c")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Currency { get; init; }
+
+        internal string Format() => JsonSerializer.Serialize(this);
+
+        /// <summary>False for anything that is not a version-1 key with at least one complete journey.</summary>
+        internal static bool TryParse(string? value, out AirIndiaExpressSellKey key)
+        {
+            key = new AirIndiaExpressSellKey();
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<AirIndiaExpressSellKey>(value);
+                if (parsed is not { Version: CurrentVersion, Journeys.Count: > 0 }
+                    || parsed.Journeys.Any(j => string.IsNullOrWhiteSpace(j?.JourneyKey) || string.IsNullOrWhiteSpace(j.FareAvailabilityKey)))
+                {
+                    return false;
+                }
+
+                key = parsed;
+                return true;
+            }
+            catch (JsonException)
+            {
+                // Not an AIX key (another supplier's, or damaged): the caller treats it as "search again".
+                return false;
+            }
+        }
+    }
+
+    internal sealed class AirIndiaExpressJourneySellKey
+    {
+        [JsonPropertyName("jk")]
+        public string JourneyKey { get; init; } = string.Empty;
+
+        [JsonPropertyName("fk")]
+        public string FareAvailabilityKey { get; init; } = string.Empty;
+    }
+}

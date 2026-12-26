@@ -1,0 +1,128 @@
+using System.Text.Json;
+using BCommerce.AirlineService.AirIndiaExpress.Auth;
+using BCommerce.AirlineService.AirIndiaExpress.Common;
+using BCommerce.AirlineService.AirIndiaExpress.Http;
+using BCommerce.AirlineService.AirIndiaExpress.Models;
+using Microsoft.Extensions.Logging;
+
+namespace BCommerce.AirlineService.AirIndiaExpress.Providers
+{
+    /// <summary>
+    /// The dotREZ data calls after login: availability, quote (infants at search, the fare at reprice), fare rules and the
+    /// extras reads (trip/sell, SSR availability, seat map). Each
+    /// returns the answer's data, or null (logged) when there is no usable answer: the caller then fails closed.
+    /// </summary>
+    internal sealed partial class AirIndiaExpressClient
+    {
+        internal const string AvailabilityOperation = "Availability";
+        internal const string InfantQuoteOperation = "InfantQuote";
+        internal const string RepriceQuoteOperation = "RepriceQuote";
+        internal const string FareRulesOperation = "FareRules";
+        internal const string TripSellOperation = "TripSell";
+        internal const string SsrAvailabilityOperation = "SsrAvailability";
+        internal const string SeatMapOperation = "SeatMap";
+
+        private readonly NavitaireTransport _transport;
+        private readonly ILogger _logger;
+
+        internal AirIndiaExpressClient(NavitaireTransport transport, ILogger logger)
+        {
+            _transport = transport;
+            _logger = logger;
+        }
+
+        internal Task<NavitaireAvailabilityData?> SearchAsync(string baseUrl, NavitaireSession session, NavitaireAvailabilityRequest request, string? sessionId,
+            CancellationToken cancellationToken) =>
+            PostForDataAsync<NavitaireAvailabilityData>(
+                new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.AvailabilityPath}", session, AvailabilityOperation, AirIndiaExpressConstants.AvailabilityTimeout, sessionId),
+                NavitaireTransport.Serialize(request), cancellationToken);
+
+        /// <param name="operation"><see cref="InfantQuoteOperation"/> or <see cref="RepriceQuoteOperation"/>: the archive name.</param>
+        internal Task<NavitaireQuoteData?> QuoteAsync(string baseUrl, NavitaireSession session, NavitaireQuoteRequest request, string operation, string? sessionId,
+            CancellationToken cancellationToken) =>
+            PostForDataAsync<NavitaireQuoteData>(
+                new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.QuotePath}", session, operation, AirIndiaExpressConstants.QuoteTimeout, sessionId),
+                NavitaireTransport.Serialize(request), cancellationToken);
+
+        /// <summary>
+        /// The fare rules of one fare, as raw JSON: AIX has not shown the answer's shape (design doc §7), so the reader
+        /// decides what is rule text.
+        /// </summary>
+        internal async Task<JsonElement?> FareRulesAsync(string baseUrl, NavitaireSession session, string fareAvailabilityKey, string? sessionId,
+            CancellationToken cancellationToken)
+        {
+            var call = new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.FareRulesPath}/{Uri.EscapeDataString(fareAvailabilityKey)}",
+                session, FareRulesOperation, AirIndiaExpressConstants.FareRulesTimeout, sessionId);
+            var answer = await _transport.GetAsync(call, cancellationToken).ConfigureAwait(false);
+            var data = ReadData<JsonElement>(call, answer);
+            return data.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : data;
+        }
+
+        /// <summary>Sells the journeys into the session's booking in state; the answer is that booking (its passenger keys).</summary>
+        internal Task<NavitaireBookingData?> TripSellAsync(string baseUrl, NavitaireSession session, NavitaireTripSellRequest request, string? sessionId,
+            CancellationToken cancellationToken) =>
+            PostForDataAsync<NavitaireBookingData>(
+                new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.TripSellPath}", session, TripSellOperation, AirIndiaExpressConstants.ExtrasTimeout, sessionId),
+                NavitaireTransport.Serialize(request), cancellationToken);
+
+        internal Task<NavitaireSsrAvailabilityData?> SsrAvailabilityAsync(string baseUrl, NavitaireSession session, NavitaireSsrAvailabilityRequest request, string? sessionId,
+            CancellationToken cancellationToken) =>
+            PostForDataAsync<NavitaireSsrAvailabilityData>(
+                new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.SsrAvailabilityPath}", session, SsrAvailabilityOperation, AirIndiaExpressConstants.ExtrasTimeout, sessionId),
+                NavitaireTransport.Serialize(request), cancellationToken);
+
+        /// <summary>The seat map of one sold journey: one entry per segment.</summary>
+        internal async Task<List<NavitaireSeatMapEntry?>?> SeatMapAsync(string baseUrl, NavitaireSession session, string journeyKey, string? sessionId,
+            CancellationToken cancellationToken)
+        {
+            var call = new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.SeatMapPath}/{Uri.EscapeDataString(journeyKey)}{AirIndiaExpressConstants.SeatMapQuery}",
+                session, SeatMapOperation, AirIndiaExpressConstants.ExtrasTimeout, sessionId);
+            var answer = await _transport.GetAsync(call, cancellationToken).ConfigureAwait(false);
+            return ReadData<List<NavitaireSeatMapEntry?>>(call, answer);
+        }
+
+        private async Task<T?> PostForDataAsync<T>(NavitaireCall call, string body, CancellationToken cancellationToken) where T : class
+        {
+            var answer = await _transport.PostAsync(call, body, cancellationToken).ConfigureAwait(false);
+            return ReadData<T>(call, answer);
+        }
+
+        /// <summary>The envelope's data, or default (logged) for no answer, a refusal or a body that is not a dotREZ envelope.</summary>
+        private T? ReadData<T>(NavitaireCall call, NavitaireAnswer? answer)
+        {
+            if (answer == null)
+            {
+                return default;
+            }
+
+            if (!answer.IsSuccess)
+            {
+                _logger.LogWarning("AIX {Operation} refused. StatusCode={StatusCode} ErrorCode={ErrorCode} ElapsedMs={ElapsedMs} SessionId={SessionId}",
+                    call.Operation, answer.StatusCode, NavitaireTransport.ReadErrorCode(answer.Body), answer.ElapsedMs, call.SessionId);
+                return default;
+            }
+
+            try
+            {
+                var data = NavitaireTransport.ReadEnvelope<T>(answer.Body) is { } envelope ? envelope.Data : default;
+                if (data == null || data is JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
+                {
+                    _logger.LogWarning("AIX {Operation} answer has no data. StatusCode={StatusCode} ElapsedMs={ElapsedMs} SessionId={SessionId}",
+                        call.Operation, answer.StatusCode, answer.ElapsedMs, call.SessionId);
+                }
+                else
+                {
+                    _logger.LogInformation("AIX {Operation} answered. ElapsedMs={ElapsedMs} SessionId={SessionId}", call.Operation, answer.ElapsedMs, call.SessionId);
+                }
+
+                return data;
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(ex, "AIX {Operation} answer could not be read. StatusCode={StatusCode} ElapsedMs={ElapsedMs} SessionId={SessionId}",
+                    call.Operation, answer.StatusCode, answer.ElapsedMs, call.SessionId);
+                return default;
+            }
+        }
+    }
+}
