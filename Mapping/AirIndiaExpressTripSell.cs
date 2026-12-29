@@ -10,11 +10,11 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
     /// </summary>
     internal static class AirIndiaExpressTripSell
     {
-        /// <summary>Every journey of the sell key, held, with the search's adults, children, infants, currency and promo.</summary>
+        /// <summary>Every journey of the sell key, held, with the search's adults and children, currency and promo (no infants: see the request).</summary>
         internal static NavitaireTripSellRequest BuildRequest(AirIndiaExpressSellKey key, SearchRequest request, AirIndiaExpressSearchSettings settings) =>
-            BuildRequest(key, AirIndiaExpressSearchRequestMapper.PassengerTypes(request), Math.Max(0, request.InfantCount), settings);
+            BuildRequest(key, AirIndiaExpressSearchRequestMapper.PassengerTypes(request), settings);
 
-        /// <summary>The booking's sale: its own passengers (adults, children, infants) on the sell key's journeys.</summary>
+        /// <summary>The booking's sale: its own adults and children on the sell key's journeys; its infants are attached after.</summary>
         internal static NavitaireTripSellRequest BuildRequest(BookingPlan plan, AirIndiaExpressSearchSettings settings)
         {
             var types = new List<NavitairePassengerCount> { new() { Type = AirIndiaExpressSearchRequestMapper.AdultType, Count = plan.Adults } };
@@ -23,16 +23,15 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                 types.Add(new NavitairePassengerCount { Type = AirIndiaExpressSearchRequestMapper.ChildType, Count = plan.Children });
             }
 
-            return BuildRequest(plan.Key, types, plan.Infants.Count, settings);
+            return BuildRequest(plan.Key, types, settings);
         }
 
-        private static NavitaireTripSellRequest BuildRequest(AirIndiaExpressSellKey key, List<NavitairePassengerCount> passengers, int infants, AirIndiaExpressSearchSettings settings) => new()
+        private static NavitaireTripSellRequest BuildRequest(AirIndiaExpressSellKey key, List<NavitairePassengerCount> passengers, AirIndiaExpressSearchSettings settings) => new()
         {
             Keys = key.Journeys.Select(j => new NavitaireTripSellKey { JourneyKey = j.JourneyKey, FareAvailabilityKey = j.FareAvailabilityKey }).ToList(),
             Passengers = new NavitairePassengerTypes { Types = passengers },
             CurrencyCode = settings.Currency,
-            PromotionCode = settings.PromoCode,
-            InfantCount = infants
+            PromotionCode = settings.PromoCode
         };
 
         /// <summary>

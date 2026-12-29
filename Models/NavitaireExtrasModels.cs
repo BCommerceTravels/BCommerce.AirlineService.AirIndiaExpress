@@ -3,7 +3,12 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Models
     // Extras (design doc §8): trip/sell puts the journeys in the session's booking in state, then SSR availability and the
     // seat map are read for it. Shapes as AIX sends them (samples 1.1.3, 1.1.6, 1.1.8, 1.5.7, 1.5.9).
 
-    /// <summary>Body of POST api/nsk/v4/trip/sell.</summary>
+    /// <summary>
+    /// Body of POST api/nsk/v4/trip/sell: adults and children only. Infants are never sold here (no <c>infantCount</c>):
+    /// it makes dotREZ price an INF passenger type, which the AIX agent is not allowed (nsk-server:AuthorizationPaxPriceTypeNotAllowed,
+    /// 2026-12-29). As in every AIX infant sample, an infant is priced by the INFT quote and attached at booking
+    /// (POST booking/passengers/{adultKey}/infant).
+    /// </summary>
     internal sealed class NavitaireTripSellRequest
     {
         public bool PreventOverlap { get; init; } = true;
@@ -12,7 +17,6 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Models
         public NavitairePassengerTypes Passengers { get; init; } = new();
         public string CurrencyCode { get; init; } = string.Empty;
         public string? PromotionCode { get; init; }
-        public int InfantCount { get; init; }
     }
 
     internal sealed class NavitaireTripSellKey

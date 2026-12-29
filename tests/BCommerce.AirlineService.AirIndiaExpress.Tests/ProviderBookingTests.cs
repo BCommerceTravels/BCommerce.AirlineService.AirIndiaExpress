@@ -150,7 +150,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             var sale = Handler.Requests[1].Body;
             Assert.Contains("\"type\":\"ADT\",\"count\":1", sale);
             Assert.Contains("\"type\":\"CHD\",\"count\":1", sale);
-            Assert.Contains("\"infantCount\":1", sale);
+            // The infant is attached after the sale (as every AIX infant sample), never sold as an INF passenger type.
+            Assert.DoesNotContain("infant", sale, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(new[]
             {
                 $"PUT /api/nsk/v3/booking/passengers/{Adult1}",

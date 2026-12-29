@@ -44,7 +44,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Contains("\"inventoryControl\":\"HoldSpace\"", sell.Body);
             Assert.Contains("\"preventOverlap\":true", sell.Body);
             Assert.Contains("\"type\":\"ADT\",\"count\":1", sell.Body);
-            Assert.Contains("\"infantCount\":0", sell.Body);
+            Assert.DoesNotContain("infantCount", sell.Body);
             var ssrs = Handler.Requests[SearchRequests + 2];
             Assert.EndsWith("/api/nsk/v2/booking/ssrs/availability", ssrs.Uri);
             Assert.Contains("\"identifier\":\"314\"", ssrs.Body);
@@ -104,7 +104,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         }
 
         [Fact]
-        public async Task With_an_infant_the_sale_holds_it_and_exit_rows_close()
+        public async Task With_an_infant_the_sale_holds_only_seated_passengers_and_exit_rows_close()
         {
             var (provider, cached) = await _harness.SearchedOneWay(infants: 1);
             EnqueueSold();
@@ -112,7 +112,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
 
             var seats = (SeatAvailabilityResp)Assert.IsType<ApiOkResponse>(await provider.GetSeatAvailableSSR(cached, "DEL", "BOM", new SeatAvailabilityResp(), string.Empty)).Result;
 
-            Assert.Contains("\"infantCount\":1", Handler.Requests[^2].Body);
+            // The infant is never sold (AIX refuses an INF passenger type for the agent); exit rows still close for it.
+            Assert.DoesNotContain("infant", Handler.Requests[^2].Body, StringComparison.OrdinalIgnoreCase);
             var segment = Assert.Single(seats.SegmentSeat);
             Assert.False(Assert.Single(segment.SeatInfoDetails, s => s.SeatNo == "12A").Available);
             Assert.True(Assert.Single(segment.SeatInfoDetails, s => s.SeatNo == "1A").Available);
