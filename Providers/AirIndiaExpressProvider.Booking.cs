@@ -39,6 +39,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
 
             internal decimal ExtrasTotal { get; set; }
 
+            /// <summary>AIX marks a sold segment international: passports are required and sent.</summary>
+            internal bool International { get; set; }
+
             internal string BaseUrl => Session.Account.BaseUrl;
         }
 
@@ -87,13 +90,14 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             return await CommitAsync(run, prepared.BalanceDue).ConfigureAwait(false);
         }
 
-        /// <summary>Steps 2–7: sale (with any bundles), contacts, passengers, infants, extras, then the balance check. Nothing is paid.</summary>
+        /// <summary>Steps 2–7: sale (with any bundles), contacts, passengers, infants, passports (international), extras, then the balance check. Nothing is paid.</summary>
         private async Task<(decimal BalanceDue, string? Problem)> PrepareAsync(BookingRun run)
         {
             var problem = await SellAsync(run).ConfigureAwait(false)
                 ?? await SellBundlesAsync(run).ConfigureAwait(false)
                 ?? await AddContactsAsync(run).ConfigureAwait(false)
                 ?? await AddPassengersAsync(run).ConfigureAwait(false)
+                ?? await AddPassportsAsync(run).ConfigureAwait(false)
                 ?? await SellSsrsAsync(run).ConfigureAwait(false)
                 ?? await AssignSeatsAsync(run).ConfigureAwait(false);
             if (problem != null)
@@ -124,7 +128,10 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             }
 
             run.Keys = keys;
-            return null;
+            run.International = AirIndiaExpressTripSell.IsInternational(booking);
+
+            // Before any passenger data is sent: an international trip without every passport is not booked.
+            return run.International && run.Plan.PassportProblem.Length > 0 ? run.Plan.PassportProblem : null;
         }
 
         private async Task<string?> AddContactsAsync(BookingRun run)
@@ -167,6 +174,38 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 if (!step.Succeeded)
                 {
                     return $"Air India Express did not accept infant {i + 1}. Please check the details.";
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>International only (business spec 3.3): each adult's and child's passport, then each infant's on its adult.</summary>
+        private async Task<string?> AddPassportsAsync(BookingRun run)
+        {
+            if (!run.International)
+            {
+                return null;
+            }
+
+            var client = run.Session.Client;
+            for (int i = 0; i < run.Plan.Seated.Count; i++)
+            {
+                var step = await client.AddPassportAsync(run.BaseUrl, run.Session.Session, run.Keys[i],
+                    AirIndiaExpressBookingRequests.Passport(run.Plan.Seated[i].Passenger), run.SessionId).ConfigureAwait(false);
+                if (!step.Succeeded)
+                {
+                    return $"Air India Express did not accept the passport of passenger {i + 1}. Please check it.";
+                }
+            }
+
+            for (int i = 0; i < run.Plan.Infants.Count; i++)
+            {
+                var step = await client.AddInfantPassportAsync(run.BaseUrl, run.Session.Session, run.Keys[i],
+                    AirIndiaExpressBookingRequests.Passport(run.Plan.Infants[i]), run.SessionId).ConfigureAwait(false);
+                if (!step.Succeeded)
+                {
+                    return $"Air India Express did not accept the passport of infant {i + 1}. Please check it.";
                 }
             }
 

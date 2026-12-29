@@ -1,5 +1,6 @@
 using BCommerce.AirlineService.AirIndiaExpress.Mapping;
 using BCommerce.AirlineService.AirIndiaExpress.Models;
+using BCommerce.AirlineService.AirIndiaExpress.Http;
 using BCommerce.Shared;
 using Xunit;
 using static BCommerce.AirlineService.AirIndiaExpress.Tests.ExtrasTestData;
@@ -156,7 +157,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Equal(new[] { ("J-OUT", "F-OUT", "HoldSpace"), ("J-BACK", "F-BACK", "HoldSpace") },
                 request.Keys.Select(k => (k.JourneyKey, k.FareAvailabilityKey, k.InventoryControl)));
             Assert.Equal(new[] { ("ADT", 2), ("CHD", 1) }, request.Passengers.Types.Select(t => (t.Type, t.Count)));
-            Assert.Equal(("INR", "AIX10", 1, true, true), (request.CurrencyCode, request.PromotionCode, request.InfantCount, request.PreventOverlap, request.SuppressPassengerAgeValidation));
+            Assert.Equal(("INR", "AIX10", true, true), (request.CurrencyCode, request.PromotionCode, request.PreventOverlap, request.SuppressPassengerAgeValidation));
+            // The infant is not sold: AIX refuses an INF passenger type for the agent (AuthorizationPaxPriceTypeNotAllowed).
+            Assert.DoesNotContain("infant", NavitaireTransport.Serialize(request), StringComparison.OrdinalIgnoreCase);
         }
 
         [Fact]

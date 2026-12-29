@@ -14,7 +14,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
         /// Reprice through <c>bookings/quote</c>, one quote per journey (design doc §6), then AIX's free baggage allowance for
         /// the sold journeys (trip/sell + baggageAllowances on the same session). The confirmed fare is returned with
         /// RAW supplier amounts; the reprice handler prices it and flags a price change by comparing totals. Anything that
-        /// does not confirm exactly the cached journeys fails closed with "search again".
+        /// does not confirm exactly the cached journeys fails closed with "search again". It runs on the fare's kept token
+        /// (design doc §4), or on a new login when that token does not serve; the confirmed fare carries the token used.
         /// The interface carries no cancellation token; each call has its own deadline. No booking is opened.
         /// </summary>
         public async Task<ApiResponseHandler> RePrice(SearchResult results)
@@ -32,37 +33,20 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 return Refused(reason, results, sessionId);
             }
 
-            var session = await OpenSessionAsync(RepriceOperation, sessionId, CancellationToken.None).ConfigureAwait(false);
-            if (session == null)
+            var run = await RunOnFlightSessionAsync(RepriceOperation, results.JSessionId, sessionId,
+                session => ConfirmAsync(session, results, key, journeys, sessionId), attempt => attempt.Repriced != null).ConfigureAwait(false);
+            if (run.Session == null)
             {
                 return new ApiErrorResponse(RepriceSearchAgainMessage);
             }
 
-            var context = RepriceContextFor(results.Request, session.Settings, journeys.Count);
-            var quoted = await QuoteJourneysAsync(session, journeys, results, context, sessionId).ConfigureAwait(false);
-            if (quoted.Journeys == null)
+            if (run.Value.Repriced is not { } repriced)
             {
-                return Refused(quoted.Reason, results, sessionId);
+                return Refused(run.Value.Reason, results, sessionId);
             }
 
-            var repriced = AirIndiaExpressRepriceMapper.Build(quoted.Journeys, results, context);
-            if (repriced == null)
-            {
-                return Refused("the quoted journeys could not be built into a result", results, sessionId);
-            }
-
-            // A FareOffers tier: the quote prices the fare only, so the tier's bundles are added as it offered them (§12).
-            if (key.Journeys.Any(j => j.HasBundle))
-            {
-                if (!AirIndiaExpressBundleMapper.TryAddBundles(repriced, key, context.Pricing, out var bundleReason))
-                {
-                    return Refused(bundleReason, results, sessionId);
-                }
-
-                AirIndiaExpressBundleMapper.CopyLabels(results, repriced);
-            }
-
-            await AddBaggageAllowanceAsync(session, key, repriced, sessionId).ConfigureAwait(false);
+            // The token the fare was confirmed on (kept or new) is kept with it for the next step (§4).
+            repriced.JSessionId = run.Session.Session.Token;
             repriced.JourneySellKey = results.JourneySellKey;
             // The booking pays against exactly this confirmed total (design doc §9); the API keeps this result in the session.
             repriced.TransactionIdentifier = new AirIndiaExpressSellKey
@@ -78,6 +62,52 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             _logger.LogInformation("AIX reprice confirmed. FlightGuId={FlightGuId} SupplierTotal={SupplierTotal} SupplierCurrency={SupplierCurrency} CachedTotal={CachedTotal} SessionId={SessionId}",
                 results.FlightGuId, repriced.Price.SupplierPrice, repriced.Price.SupplierCurrency, results.Price?.SupplierPrice, sessionId);
             return new ApiOkResponse(repriced);
+        }
+
+        /// <summary>
+        /// One attempt on one session: clear a kept token's earlier journeys, quote, build the fare, add a tier's bundles and
+        /// read the baggage allowance (its trip/sell needs the cleared draft). The fare, or the reason it was not confirmed.
+        /// </summary>
+        private async Task<RepriceAttempt> ConfirmAsync(DotRezSession session, SearchResult results, AirIndiaExpressSellKey key, List<QuoteJourney> journeys,
+            string sessionId)
+        {
+            if (!await ReadyToSellAsync(session, sessionId).ConfigureAwait(false))
+            {
+                return RepriceAttempt.Failed("the kept AIX token's earlier journeys could not be cleared");
+            }
+
+            var context = RepriceContextFor(results.Request, session.Settings, journeys.Count);
+            var quoted = await QuoteJourneysAsync(session, journeys, results, context, sessionId).ConfigureAwait(false);
+            if (quoted.Journeys == null)
+            {
+                return RepriceAttempt.Failed(quoted.Reason);
+            }
+
+            var repriced = AirIndiaExpressRepriceMapper.Build(quoted.Journeys, results, context);
+            if (repriced == null)
+            {
+                return RepriceAttempt.Failed("the quoted journeys could not be built into a result");
+            }
+
+            // A FareOffers tier: the quote prices the fare only, so the tier's bundles are added as it offered them (§12).
+            if (key.Journeys.Any(j => j.HasBundle))
+            {
+                if (!AirIndiaExpressBundleMapper.TryAddBundles(repriced, key, context.Pricing, out var bundleReason))
+                {
+                    return RepriceAttempt.Failed(bundleReason);
+                }
+
+                AirIndiaExpressBundleMapper.CopyLabels(results, repriced);
+            }
+
+            await AddBaggageAllowanceAsync(session, key, repriced, sessionId).ConfigureAwait(false);
+            return new RepriceAttempt(repriced, string.Empty);
+        }
+
+        /// <summary>The confirmed fare of one attempt, or null and the reason it was not confirmed.</summary>
+        private sealed record RepriceAttempt(SearchResult? Repriced, string Reason)
+        {
+            internal static RepriceAttempt Failed(string reason) => new(null, reason);
         }
 
         /// <summary>The search's passengers and currency; a round trip is a result with two journeys (as search builds it).</summary>

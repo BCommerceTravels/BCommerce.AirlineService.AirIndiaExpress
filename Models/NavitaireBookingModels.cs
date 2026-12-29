@@ -70,6 +70,19 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Models
         public NavitaireName Name { get; init; } = new();
     }
 
+    /// <summary>Body of POST booking/passengers/{key}/documents and …/{adultKey}/infant/documents: a passport.</summary>
+    internal sealed class NavitaireTravelDocumentRequest
+    {
+        public string DocumentTypeCode { get; init; } = string.Empty;
+        public string Number { get; init; } = string.Empty;
+        public string ExpirationDate { get; init; } = string.Empty;
+        public string IssuedByCode { get; init; } = string.Empty;
+        public string? Nationality { get; init; }
+        public string Gender { get; init; } = string.Empty;
+        public string? DateOfBirth { get; init; }
+        public NavitaireName Name { get; init; } = new();
+    }
+
     /// <summary>POST api/nsk/v2/booking/ssrs/{ssrKey}.</summary>
     internal sealed class NavitaireSellSsrRequest
     {

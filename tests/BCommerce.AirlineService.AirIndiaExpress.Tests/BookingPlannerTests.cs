@@ -221,5 +221,117 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             var data = Http.NavitaireTransport.ReadEnvelope<NavitaireBookingData>(Booking(0, status: 2, recordLocator: Pnr))!.Data!;
             Assert.Equal(("Q7X2LM", 2, 0m, 4995m), (data.RecordLocator, data.Info!.Status, data.Breakdown!.BalanceDue, data.Breakdown.TotalAmount));
         }
+
+        private static FlightPassenger InfantBorn(DateTime born)
+        {
+            var infant = Infant();
+            infant.DateOfBirth = born;
+            return infant;
+        }
+
+        /// <summary>Out on <see cref="Departure"/> (14 Apr 2026), back a day later (15 Apr 2026).</summary>
+        private static FlightItinerary RoundTrip(params FlightPassenger[] passengers) =>
+            Itinerary(new[] { Segment("314", "DEL", "BOM", 0, 1), Segment("317", "BOM", "DEL", 1, 2) }, passengers);
+
+        private static string Problem(FlightItinerary itinerary, int journeys) =>
+            Problem(itinerary, Key(ConfirmedFare, Enumerable.Range(1, journeys).Select(j => ($"J{j}", $"F{j}")).ToArray()));
+
+        [Fact]
+        public void At_most_four_infants_are_booked()
+        {
+            var adults = Enumerable.Range(0, 5).Select(i => Adult($"A{i}", lead: i == 0)).ToArray();
+            var infants = Enumerable.Range(0, 5).Select(i => Infant($"I{i}")).ToArray();
+
+            Assert.Equal("Air India Express books at most 4 infants in one booking.", Problem(OneWay(adults.Concat(infants).ToArray())));
+            Assert.Equal(4, Plan(OneWay(adults.Concat(infants[..4]).ToArray()))!.Infants.Count);
+        }
+
+        [Fact]
+        public void An_infant_younger_than_nine_days_on_departure_is_refused()
+        {
+            const string refused = "Passenger 2: an infant must be at least 9 days old and under 2 years old on the travel dates.";
+            Assert.Equal(refused, Problem(OneWay(Adult(), InfantBorn(Departure.Date.AddDays(-8)))));
+            Assert.Equal(refused, Problem(OneWay(Adult(), InfantBorn(Departure.Date.AddDays(1)))));
+            Assert.NotNull(Plan(OneWay(Adult(), InfantBorn(Departure.Date.AddDays(-9)))));
+        }
+
+        [Fact]
+        public void An_infant_who_turns_two_by_the_return_flight_is_refused()
+        {
+            var returnDate = Departure.Date.AddDays(1);
+
+            Assert.Contains("under 2 years old", Problem(RoundTrip(Adult(), InfantBorn(returnDate.AddYears(-2))), journeys: 2));
+            Assert.Contains("under 2 years old", Problem(OneWay(Adult(), InfantBorn(Departure.Date.AddYears(-2)))));
+            Assert.NotNull(Plan(RoundTrip(Adult(), InfantBorn(returnDate.AddYears(-2).AddDays(1))), Key(ConfirmedFare, ("J1", "F1"), ("J2", "F2"))));
+        }
+
+        [Fact]
+        public void Infant_age_is_not_checked_when_the_itinerary_carries_no_dates()
+        {
+            var undated = Segment("314", "DEL", "BOM");
+            undated.DepartureTime = default;
+
+            Assert.NotNull(Plan(Itinerary(new[] { undated }, Adult(), InfantBorn(new DateTime(2020, 1, 1)))));
+        }
+
+        [Fact]
+        public void A_children_age_is_never_checked_as_an_infant()
+        {
+            var child = Child();
+            child.DateOfBirth = Departure.Date.AddDays(-3);
+            Assert.NotNull(Plan(OneWay(Adult(), child)));
+        }
+
+        [Fact]
+        public void Every_passport_present_leaves_no_passport_problem()
+        {
+            var plan = Plan(OneWay(WithPassport(Adult()), WithPassport(Child()), WithPassport(Infant())))!;
+            Assert.Equal(string.Empty, plan.PassportProblem);
+        }
+
+        [Fact]
+        public void A_missing_passport_is_noted_with_the_passenger_position_but_does_not_stop_the_plan()
+        {
+            var plan = Plan(OneWay(WithPassport(Adult()), Infant()))!;
+            Assert.Equal("Passenger 2: passport number, expiry date and issuing country are required for an international flight.", plan.PassportProblem);
+        }
+
+        [Fact]
+        public void A_passport_without_number_expiry_or_issuing_country_is_noted()
+        {
+            var noNumber = WithPassport(Adult(), number: " ");
+            var noExpiry = WithPassport(Adult());
+            noExpiry.PassportExpiry = default;
+            var noCountry = WithPassport(Adult());
+            noCountry.Nationality = null!;
+            noCountry.Country = new Country { CountryCode = "IND" };
+
+            foreach (var adult in new[] { noNumber, noExpiry, noCountry })
+            {
+                Assert.StartsWith("Passenger 1: passport number, expiry date and issuing country are required", Plan(OneWay(adult))!.PassportProblem);
+            }
+        }
+
+        [Fact]
+        public void A_passport_that_expires_by_the_last_flight_is_noted()
+        {
+            var adult = WithPassport(Adult());
+            adult.PassportExpiry = Departure.Date.AddDays(1);
+            var key = Key(ConfirmedFare, ("J1", "F1"), ("J2", "F2"));
+            Assert.Equal("Passenger 1: the passport expires before the last flight.", Plan(RoundTrip(adult), key)!.PassportProblem);
+
+            adult.PassportExpiry = Departure.Date.AddDays(2);
+            Assert.Equal(string.Empty, Plan(RoundTrip(adult), key)!.PassportProblem);
+        }
+
+        [Fact]
+        public void The_passport_issuer_is_the_passenger_country_else_the_nationality()
+        {
+            var adult = WithPassport(Adult());
+            Assert.Equal("IN", AirIndiaExpressBookingPlanner.PassportIssuer(adult));
+
+            adult.Country = new Country { CountryCode = "ae" };
+            Assert.Equal("AE", AirIndiaExpressBookingPlanner.PassportIssuer(adult));
+        }
     }
 }

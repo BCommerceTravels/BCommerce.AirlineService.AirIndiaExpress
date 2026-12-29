@@ -7,9 +7,9 @@ using Microsoft.Extensions.Logging;
 namespace BCommerce.AirlineService.AirIndiaExpress.Providers
 {
     /// <summary>
-    /// FareOffers: AIX bundles (design doc §12). Bundles are priced only for a booking in state, so this is login →
-    /// trip/sell of the chosen result → one bundle availability call per journey; the session is then left to expire.
-    /// The tiers (one <see cref="SearchResult"/> per bundle choice) are cached by the API to be repriced and booked.
+    /// FareOffers: AIX bundles (design doc §12). Bundles are priced only for a booking in state, so this is the fare's kept
+    /// token (or a login, §4) → trip/sell of the chosen result → one bundle availability call per journey. The tiers (one
+    /// <see cref="SearchResult"/> per bundle choice) carry that token and are cached by the API to be repriced and booked.
     /// </summary>
     public partial class AirIndiaExpressProvider
     {
@@ -32,23 +32,30 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 return new ApiErrorResponse(BundlesSearchAgainMessage);
             }
 
-            var sold = await SellForExtrasAsync(results, FareOffersOperation, sessionId).ConfigureAwait(false);
-            if (sold == null)
-            {
-                return new ApiErrorResponse(BundlesNotLoadedMessage);
-            }
-
             var pricing = PricingFor(results.Request, key.Journeys.Count);
             var leftOut = new List<string>();
-            var offers = await ReadOffersAsync(sold, pricing, leftOut, sessionId).ConfigureAwait(false);
-            if (offers == null)
+            var run = await RunOnFlightSessionAsync(FareOffersOperation, results.JSessionId, sessionId,
+                session => SellAndReadOffersAsync(session, results, key, pricing, leftOut, sessionId), offers => offers != null).ConfigureAwait(false);
+            if (run.Session == null || run.Value == null)
             {
                 return new ApiErrorResponse(BundlesNotLoadedMessage);
             }
 
-            var tiers = AirIndiaExpressBundleMapper.Tiers(results, key, offers, pricing);
+            var tiers = AirIndiaExpressBundleMapper.Tiers(results, key, run.Value, pricing);
+            // The token the bundles were read on (kept or new) goes with each tier, so reprice uses the live one (§4).
+            tiers.ForEach(tier => tier.JSessionId = run.Session.Session.Token);
             LogExtras(FareOffersOperation, tiers.Count, leftOut, results.FlightGuId, sessionId);
             return new ApiOkResponse(tiers);
+        }
+
+        /// <summary>One attempt on one session: trip/sell, then the bundles of each journey. Null when any step fails.</summary>
+        private async Task<List<IReadOnlyList<BundleOffer>>?> SellAndReadOffersAsync(DotRezSession session, SearchResult results, AirIndiaExpressSellKey key,
+            PricingContext pricing, List<string> leftOut, string sessionId)
+        {
+            // A second attempt starts again: what the first one left out is not reported twice.
+            leftOut.Clear();
+            var sold = await SellAsync(session, results, key, FareOffersOperation, sessionId).ConfigureAwait(false);
+            return sold == null ? null : await ReadOffersAsync(sold, pricing, leftOut, sessionId).ConfigureAwait(false);
         }
 
         /// <summary>

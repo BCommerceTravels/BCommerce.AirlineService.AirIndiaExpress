@@ -150,7 +150,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             var sale = Handler.Requests[1].Body;
             Assert.Contains("\"type\":\"ADT\",\"count\":1", sale);
             Assert.Contains("\"type\":\"CHD\",\"count\":1", sale);
-            Assert.Contains("\"infantCount\":1", sale);
+            // The infant is attached after the sale (as every AIX infant sample), never sold as an INF passenger type.
+            Assert.DoesNotContain("infant", sale, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(new[]
             {
                 $"PUT /api/nsk/v3/booking/passengers/{Adult1}",
@@ -489,6 +490,101 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
 
             Assert.Equal(AirIndiaExpressProvider.NoPnrToTicketMessage,
                 Assert.IsType<ApiErrorResponse>(await Provider().Ticket(itinerary, new Dictionary<string, string>(), null!)).Error);
+        }
+
+        /// <summary>Login and an international sale (requests 0 and 1).</summary>
+        private FakeHttpHandler SoldAbroad(params (string Key, string Type)[] passengers) =>
+            Handler.Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, InternationalTripSell(passengers));
+
+        [Fact]
+        public async Task An_international_booking_sends_every_passport_after_the_infant_and_before_the_price_check()
+        {
+            SoldAbroad((Adult1, "ADT"), (Child1, "CHD"));
+            for (int i = 0; i < 7; i++)
+            {
+                Handler.Enqueue(HttpStatusCode.OK, Done);
+            }
+
+            Confirmed(ConfirmedFare);
+            var itinerary = OneWay(WithPassport(Infant(), "inf123"), WithPassport(Child(), "chd123"), WithPassport(Adult()));
+
+            Assert.IsType<ApiOkResponse>(await Book(Provider(), itinerary));
+
+            Assert.Equal(new[]
+            {
+                $"PUT /api/nsk/v3/booking/passengers/{Adult1}",
+                $"PUT /api/nsk/v3/booking/passengers/{Child1}",
+                $"POST /api/nsk/v3/booking/passengers/{Adult1}/infant",
+                $"POST /api/nsk/v2/booking/passengers/{Adult1}/documents",
+                $"POST /api/nsk/v2/booking/passengers/{Child1}/documents",
+                $"POST /api/nsk/v2/booking/passengers/{Adult1}/infant/documents",
+                "GET /api/nsk/v1/booking"
+            }, Paths().Skip(3).Take(7));
+            Assert.Contains("\"number\":\"Z1234567\"", Handler.Requests[6].Body);
+            Assert.Contains("\"number\":\"CHD123\"", Handler.Requests[7].Body);
+            Assert.Contains("\"number\":\"INF123\"", Handler.Requests[8].Body);
+            Assert.Contains("\"documentTypeCode\":\"P\"", Handler.Requests[8].Body);
+        }
+
+        [Fact]
+        public async Task An_international_trip_without_every_passport_stops_after_the_sale()
+        {
+            SoldAbroad((Adult1, "ADT"));
+
+            var error = Assert.IsType<ApiErrorResponse>(await Book(Provider(), OneWay(WithPassport(Adult()), Infant())));
+
+            Assert.Equal("Passenger 2: passport number, expiry date and issuing country are required for an international flight.", error.Error);
+            Assert.Equal(2, Handler.Requests.Count);
+        }
+
+        [Fact]
+        public async Task A_domestic_trip_sends_no_passport_even_when_one_is_given()
+        {
+            Sold().Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done);
+            Confirmed(ConfirmedFare);
+
+            Assert.IsType<ApiOkResponse>(await Book(Provider(), OneWay(WithPassport(Adult()))));
+
+            Assert.DoesNotContain(Paths(), p => p.EndsWith("/documents", StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public async Task A_refused_passport_stops_the_booking_before_payment()
+        {
+            SoldAbroad((Adult1, "ADT")).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done)
+                .Enqueue(HttpStatusCode.BadRequest, Refusal("nsk:Validation"));
+
+            var error = Assert.IsType<ApiErrorResponse>(await Book(Provider(), OneWay(WithPassport(Adult()))));
+
+            Assert.Equal("Air India Express did not accept the passport of passenger 1. Please check it.", error.Error);
+            Assert.DoesNotContain(Paths(), p => p.Contains("/payments", StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public async Task A_refused_infant_passport_stops_the_booking_before_payment()
+        {
+            SoldAbroad((Adult1, "ADT")).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done)
+                .Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.BadRequest, Refusal("nsk:Validation"));
+
+            var error = Assert.IsType<ApiErrorResponse>(await Book(Provider(), OneWay(WithPassport(Adult()), WithPassport(Infant()))));
+
+            Assert.Equal("Air India Express did not accept the passport of infant 1. Please check it.", error.Error);
+            Assert.DoesNotContain(Paths(), p => p.Contains("/payments", StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public async Task The_archive_of_an_international_booking_masks_the_passport()
+        {
+            SoldAbroad((Adult1, "ADT")).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done);
+            Confirmed(ConfirmedFare);
+
+            Assert.IsType<ApiOkResponse>(await Book(Provider(), OneWay(WithPassport(Adult()))));
+
+            Assert.Contains(_harness.Archive, a => a.Content.Contains("\"documentTypeCode\":\"P\""));
+            foreach (var secret in new[] { "Z1234567", "2031-01-01" })
+            {
+                Assert.All(_harness.Archive, a => Assert.DoesNotContain(secret, a.Content));
+            }
         }
     }
 }

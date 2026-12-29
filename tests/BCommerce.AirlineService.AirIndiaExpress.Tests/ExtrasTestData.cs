@@ -20,6 +20,17 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             }
         });
 
+        /// <summary>A sale answer whose journey crosses a border (sample "International/Connecting": COK-IXM false, IXM-SIN true).</summary>
+        internal static string InternationalTripSell(params (string Key, string Type)[] passengers) => JsonSerializer.Serialize(new
+        {
+            data = new
+            {
+                currencyCode = "INR",
+                passengers = passengers.ToDictionary(p => p.Key, p => (object)new { passengerKey = p.Key, passengerTypeCode = p.Type }),
+                journeys = new[] { new { segments = new[] { new { international = false }, new { international = true } } } }
+            }
+        });
+
         internal static object Offer(string code, int ssrType, string name, int? available, params (string Passenger, decimal Price)[] prices) => new
         {
             ssrCode = code,

@@ -63,6 +63,16 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Http
             return await SendAsync(request, call, body, cancellationToken).ConfigureAwait(false);
         }
 
+        /// <summary>DELETEs with a JSON body (dotREZ's journey delete takes <c>{}</c>). Null when no answer arrived.</summary>
+        internal async Task<NavitaireAnswer?> DeleteAsync(NavitaireCall call, string body, CancellationToken cancellationToken)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Delete, call.Url)
+            {
+                Content = new StringContent(body, Encoding.UTF8, JsonMediaType)
+            };
+            return await SendAsync(request, call, body, cancellationToken).ConfigureAwait(false);
+        }
+
         /// <summary>GETs <see cref="NavitaireCall.Url"/>. Returns the answer, or null when none arrived by the deadline.</summary>
         internal async Task<NavitaireAnswer?> GetAsync(NavitaireCall call, CancellationToken cancellationToken)
         {

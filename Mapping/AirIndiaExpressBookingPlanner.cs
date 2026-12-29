@@ -16,7 +16,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
     /// <summary>
     /// Everything the booking sends, checked before the first call (design doc §9 step 1): the journeys and their segments
     /// in trip order, the seated passengers (adults first, then children: the order of dotREZ's keys), the infants (the
-    /// n-th on the n-th adult), the lead passenger and the account that pays.
+    /// n-th on the n-th adult), the lead passenger and the account that pays. <see cref="PassportProblem"/> is the first
+    /// passenger without a usable passport (empty when all have one): it stops the booking only on an international trip,
+    /// which is known from the sale's answer.
     /// </summary>
     internal sealed record BookingPlan(
         AirIndiaExpressSellKey Key,
@@ -24,7 +26,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
         IReadOnlyList<SeatedPassenger> Seated,
         IReadOnlyList<FlightPassenger> Infants,
         FlightPassenger Lead,
-        string AccountNumber)
+        string AccountNumber,
+        string PassportProblem)
     {
         internal int Adults => Seated.Count(p => p.TypeCode == AirIndiaExpressSearchRequestMapper.AdultType);
 
@@ -87,8 +90,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             var adults = all.Where(p => p.Type == PassengerType.Adult).ToList();
             var children = all.Where(p => p.Type == PassengerType.Child).ToList();
             var infants = all.Where(p => p.Type == PassengerType.Infant).ToList();
+            var dates = TravelDates.Of(journeys);
             problem = CountProblem(all.Count, adults.Count, children.Count, infants.Count)
-                ?? all.Select((p, i) => PassengerProblem(p, i + 1)).FirstOrDefault(text => text != null)
+                ?? all.Select((p, i) => PassengerProblem(p, i + 1) ?? InfantAgeProblem(p, i + 1, dates)).FirstOrDefault(text => text != null)
                 ?? LeadProblem(Lead(all, adults))
                 ?? string.Empty;
             if (problem.Length > 0)
@@ -115,7 +119,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                 return null;
             }
 
-            return new BookingPlan(new AirIndiaExpressSellKey(), journeys, seated, infants, Lead(all, adults), string.Empty);
+            string passportProblem = all.Select((p, i) => PassportProblem(p, i + 1, dates)).FirstOrDefault(text => text != null) ?? string.Empty;
+            return new BookingPlan(new AirIndiaExpressSellKey(), journeys, seated, infants, Lead(all, adults), string.Empty, passportProblem);
         }
 
         private static string? CountProblem(int all, int adults, int children, int infants)
@@ -130,8 +135,63 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                 return "Air India Express books at most 9 adults and children in one booking.";
             }
 
+            if (infants > AirIndiaExpressConstants.MaxInfants)
+            {
+                return "Air India Express books at most 4 infants in one booking.";
+            }
+
             return infants > adults ? "Each infant must travel with an adult." : null;
         }
+
+        /// <summary>
+        /// The first departure (an infant must be at least 9 days old on it) and the last journey's departure (an infant must
+        /// still be under 2 on it, or it needs a seat). A date the itinerary does not carry is not checked: AIX checks it.
+        /// </summary>
+        private sealed record TravelDates(DateTime? First, DateTime? LastJourney, DateTime? LastFlight)
+        {
+            internal static TravelDates Of(IReadOnlyList<FlightInfo[]> journeys) =>
+                new(Known(journeys[0][0].DepartureTime), Known(journeys[^1][0].DepartureTime), Known(journeys[^1][^1].DepartureTime));
+
+            private static DateTime? Known(DateTime departure) => departure == default ? null : departure.Date;
+        }
+
+        private static string? InfantAgeProblem(FlightPassenger passenger, int position, TravelDates dates)
+        {
+            if (passenger.Type != PassengerType.Infant)
+            {
+                return null;
+            }
+
+            var born = passenger.DateOfBirth.Date;
+            bool tooYoung = dates.First is { } first && born > first.AddDays(-AirIndiaExpressConstants.InfantMinAgeDays);
+            bool tooOld = dates.LastJourney is { } last && born <= last.AddYears(-AirIndiaExpressConstants.InfantMaxAgeYears);
+            return tooYoung || tooOld
+                ? $"Passenger {position}: an infant must be at least 9 days old and under 2 years old on the travel dates."
+                : null;
+        }
+
+        /// <summary>
+        /// Business spec 3.3: every passenger of an international booking, infants included, needs a passport: a number, an
+        /// expiry date after the last flight and an issuing country (the passenger's country, else the nationality).
+        /// </summary>
+        private static string? PassportProblem(FlightPassenger passenger, int position, TravelDates dates)
+        {
+            if (string.IsNullOrWhiteSpace(passenger.PassportNo) || passenger.PassportExpiry == default || PassportIssuer(passenger) == null)
+            {
+                return $"Passenger {position}: passport number, expiry date and issuing country are required for an international flight.";
+            }
+
+            return dates.LastFlight is { } last && passenger.PassportExpiry.Date <= last
+                ? $"Passenger {position}: the passport expires before the last flight."
+                : null;
+        }
+
+        /// <summary>The passport's issuing country code: the passenger's country, else the nationality; null when neither is a 2-letter code.</summary>
+        internal static string? PassportIssuer(FlightPassenger passenger) => CountryCode(passenger.Country) ?? CountryCode(passenger.Nationality);
+
+        /// <summary>A 2-letter country code in capitals, or null.</summary>
+        internal static string? CountryCode(Country? country) =>
+            country?.CountryCode?.Trim() is { Length: 2 } code ? code.ToUpperInvariant() : null;
 
         private static string? PassengerProblem(FlightPassenger passenger, int position)
         {

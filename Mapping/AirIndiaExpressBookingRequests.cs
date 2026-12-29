@@ -65,6 +65,20 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             ResidentCountry = CountryCode(infant.Country) ?? CountryCode(infant.Nationality)
         };
 
+        /// <summary>A passenger's or infant's passport (international only; the plan has checked every field is there).</summary>
+        internal static NavitaireTravelDocumentRequest Passport(FlightPassenger passenger) => new()
+        {
+            DocumentTypeCode = AirIndiaExpressConstants.PassportDocumentType,
+            Number = passenger.PassportNo.Trim().ToUpperInvariant(),
+            ExpirationDate = Date(passenger.PassportExpiry),
+            IssuedByCode = AirIndiaExpressBookingPlanner.PassportIssuer(passenger)!,
+            Nationality = CountryCode(passenger.Nationality),
+            Gender = AirIndiaExpressBookingPlanner.GenderName(passenger.Gender)!,
+            DateOfBirth = passenger.DateOfBirth == default ? null : Date(passenger.DateOfBirth),
+            // As the passport reads: the samples send no title here.
+            Name = new NavitaireName { First = passenger.FirstName.Trim(), Last = passenger.LastName.Trim() }
+        };
+
         /// <summary>The agency deposit of exactly the balance due, from the agent's account (capital letters, spec 4.5.1).</summary>
         internal static NavitairePaymentRequest Payment(decimal balanceDue, string accountNumber, string currency)
         {
@@ -93,8 +107,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             return line == null && city == null && country == null ? null : new NavitaireAddress { LineOne = line, City = city, CountryCode = country };
         }
 
-        private static string? CountryCode(Country? country) =>
-            Trimmed(country?.CountryCode) is { Length: 2 } code ? code.ToUpperInvariant() : null;
+        private static string? CountryCode(Country? country) => AirIndiaExpressBookingPlanner.CountryCode(country);
 
         private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 

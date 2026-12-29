@@ -26,6 +26,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
         internal const string ContactOperation = "Contact";
         internal const string PassengerOperation = "Passenger";
         internal const string InfantOperation = "Infant";
+        internal const string PassportOperation = "Passport";
+        internal const string InfantPassportOperation = "InfantPassport";
         internal const string SellSsrOperation = "SellSsr";
         internal const string SellBundleOperation = "SellBundle";
         internal const string SeatAssignmentOperation = "SeatAssignment";
@@ -45,12 +47,21 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             PostStepAsync(Step(baseUrl, $"{AirIndiaExpressConstants.PassengersPath}/{Uri.EscapeDataString(adultKey)}/{AirIndiaExpressConstants.InfantSuffix}",
                 session, InfantOperation, sessionId), infant);
 
+        internal Task<NavitaireStep> AddPassportAsync(string baseUrl, NavitaireSession session, string passengerKey, NavitaireTravelDocumentRequest passport, string? sessionId) =>
+            PostStepAsync(Step(baseUrl, $"{AirIndiaExpressConstants.PassengerDocumentsPath}/{Uri.EscapeDataString(passengerKey)}/{AirIndiaExpressConstants.DocumentsSuffix}",
+                session, PassportOperation, sessionId), passport);
+
+        internal Task<NavitaireStep> AddInfantPassportAsync(string baseUrl, NavitaireSession session, string adultKey, NavitaireTravelDocumentRequest passport, string? sessionId) =>
+            PostStepAsync(Step(baseUrl,
+                $"{AirIndiaExpressConstants.PassengerDocumentsPath}/{Uri.EscapeDataString(adultKey)}/{AirIndiaExpressConstants.InfantSuffix}/{AirIndiaExpressConstants.DocumentsSuffix}",
+                session, InfantPassportOperation, sessionId), passport);
+
         internal Task<NavitaireStep> SellSsrAsync(string baseUrl, NavitaireSession session, string ssrKey, NavitaireSellSsrRequest request, string? sessionId) =>
             PostStepAsync(Step(baseUrl, $"{AirIndiaExpressConstants.SellSsrPath}/{Uri.EscapeDataString(ssrKey)}", session, SellSsrOperation, sessionId), request);
 
         /// <summary>Sells a bundle on one journey of the booking in state, for the given passengers (design doc §12).</summary>
         internal Task<NavitaireStep> SellBundleAsync(string baseUrl, NavitaireSession session, string journeyKey, NavitaireSellBundleRequest request, string? sessionId) =>
-            PostStepAsync(Step(baseUrl, $"{AirIndiaExpressConstants.BundleJourneysPath}/{Uri.EscapeDataString(journeyKey)}/{AirIndiaExpressConstants.BundleSuffix}",
+            PostStepAsync(Step(baseUrl, $"{AirIndiaExpressConstants.JourneysPath}/{Uri.EscapeDataString(journeyKey)}/{AirIndiaExpressConstants.BundleSuffix}",
                 session, SellBundleOperation, sessionId), request);
 
         internal Task<NavitaireStep> AssignSeatAsync(string baseUrl, NavitaireSession session, string passengerKey, string unitKey, NavitaireSeatAssignmentRequest request,
