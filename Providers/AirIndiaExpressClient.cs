@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using BCommerce.AirlineService.AirIndiaExpress.Auth;
 using BCommerce.AirlineService.AirIndiaExpress.Common;
@@ -23,6 +24,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
         internal const string SeatMapOperation = "SeatMap";
         internal const string BundleAvailabilityOperation = "BundleAvailability";
         internal const string BaggageAllowancesOperation = "BaggageAllowances";
+        internal const string ClearJourneysOperation = "ClearJourneys";
+
+        private const string EmptyJsonBody = "{}";
 
         private readonly NavitaireTransport _transport;
         private readonly ILogger _logger;
@@ -97,6 +101,32 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.BundleAvailabilityPath}", session, BundleAvailabilityOperation, AirIndiaExpressConstants.ExtrasTimeout,
                     sessionId),
                 NavitaireTransport.Serialize(request), cancellationToken);
+
+        /// <summary>
+        /// Removes every journey from the session's booking in state (design doc §4), which also releases the seats they held.
+        /// True when the draft holds no journey afterwards: a 2xx, or a 404 (nothing to remove). False (logged) otherwise.
+        /// </summary>
+        internal async Task<bool> ClearJourneysAsync(string baseUrl, NavitaireSession session, string? sessionId, CancellationToken cancellationToken)
+        {
+            var call = new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.JourneysPath}", session, ClearJourneysOperation, AirIndiaExpressConstants.ExtrasTimeout,
+                sessionId);
+            var answer = await _transport.DeleteAsync(call, EmptyJsonBody, cancellationToken).ConfigureAwait(false);
+            if (answer == null)
+            {
+                return false;
+            }
+
+            if (answer.IsSuccess || answer.StatusCode == (int)HttpStatusCode.NotFound)
+            {
+                _logger.LogInformation("AIX {Operation} done. StatusCode={StatusCode} ElapsedMs={ElapsedMs} SessionId={SessionId}",
+                    call.Operation, answer.StatusCode, answer.ElapsedMs, call.SessionId);
+                return true;
+            }
+
+            _logger.LogWarning("AIX {Operation} refused. StatusCode={StatusCode} ErrorCode={ErrorCode} ElapsedMs={ElapsedMs} SessionId={SessionId}",
+                call.Operation, answer.StatusCode, NavitaireTransport.ReadErrorCode(answer.Body), answer.ElapsedMs, call.SessionId);
+            return false;
+        }
 
         private async Task<T?> PostForDataAsync<T>(NavitaireCall call, string body, CancellationToken cancellationToken) where T : class
         {

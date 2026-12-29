@@ -129,6 +129,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
         /// A fresh login and a trip/sell of exactly the cached journeys and passengers. Null (logged) when the result
         /// carries no usable AIX keys (then nothing is sent), the login fails, or the sale is refused or holds other
         /// passengers. Read-only for the booking: reads take no client token, so CancellationToken.None with a deadline.
+        /// Extras never use the fare's kept token (design doc §4): the screen asks for baggage, meals and seats at the same
+        /// moment, and each sells into the draft, so on one shared token they would clear each other's journeys.
         /// </summary>
         private async Task<SoldBooking?> SellForExtrasAsync(SearchResult? results, string operation, string sessionId)
         {
@@ -140,12 +142,21 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             }
 
             var session = await OpenSessionAsync(operation, sessionId, CancellationToken.None).ConfigureAwait(false);
-            if (session == null)
+            return session == null ? null : await SellAsync(session, results!, key, operation, sessionId).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A trip/sell of exactly the cached journeys and passengers on <paramref name="session"/>, after clearing a kept
+        /// token's earlier journeys. Null (logged) when the clear or the sale is refused, or the sale holds other passengers.
+        /// </summary>
+        private async Task<SoldBooking?> SellAsync(DotRezSession session, SearchResult results, AirIndiaExpressSellKey key, string operation, string sessionId)
+        {
+            if (!await ReadyToSellAsync(session, sessionId).ConfigureAwait(false))
             {
                 return null;
             }
 
-            var sellRequest = AirIndiaExpressTripSell.BuildRequest(key, results!.Request, session.Settings);
+            var sellRequest = AirIndiaExpressTripSell.BuildRequest(key, results.Request, session.Settings);
             var booking = await session.Client.TripSellAsync(session.Account.BaseUrl, session.Session, sellRequest, sessionId, CancellationToken.None).ConfigureAwait(false);
             int seated = sellRequest.Passengers.Types.Sum(t => t.Count);
             var passengerKeys = AirIndiaExpressTripSell.PassengerKeys(booking, seated);

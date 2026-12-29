@@ -50,7 +50,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
 
         /// <summary>Sells a bundle on one journey of the booking in state, for the given passengers (design doc §12).</summary>
         internal Task<NavitaireStep> SellBundleAsync(string baseUrl, NavitaireSession session, string journeyKey, NavitaireSellBundleRequest request, string? sessionId) =>
-            PostStepAsync(Step(baseUrl, $"{AirIndiaExpressConstants.BundleJourneysPath}/{Uri.EscapeDataString(journeyKey)}/{AirIndiaExpressConstants.BundleSuffix}",
+            PostStepAsync(Step(baseUrl, $"{AirIndiaExpressConstants.JourneysPath}/{Uri.EscapeDataString(journeyKey)}/{AirIndiaExpressConstants.BundleSuffix}",
                 session, SellBundleOperation, sessionId), request);
 
         internal Task<NavitaireStep> AssignSeatAsync(string baseUrl, NavitaireSession session, string passengerKey, string unitKey, NavitaireSeatAssignmentRequest request,

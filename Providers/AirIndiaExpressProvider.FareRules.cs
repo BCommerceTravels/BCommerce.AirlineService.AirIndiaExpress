@@ -35,23 +35,20 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 return new ApiErrorResponse(FareRulesNotAvailableMessage);
             }
 
-            var session = await OpenSessionAsync(FareRulesOperation, sessionId, CancellationToken.None).ConfigureAwait(false);
-            if (session == null)
+            // The fare's kept token (§4). Fare rules return no fare, so a token made by a new login here is not kept.
+            var run = await RunOnFlightSessionAsync(FareRulesOperation, results.JSessionId, sessionId,
+                session => ReadRuleTextAsync(session, classes, sessionId), textByClass => textByClass != null).ConfigureAwait(false);
+            if (run.Session == null)
             {
                 return new ApiErrorResponse(FareRulesNotAvailableMessage);
             }
 
-            var textByClass = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var code in classes.OfType<string>().Distinct(StringComparer.Ordinal))
-            {
-                var setting = await session.Client.FareRulesAsync(session.Account.BaseUrl, session.Session, code, sessionId, CancellationToken.None).ConfigureAwait(false);
-                textByClass[code] = AirIndiaExpressFareRulesReader.ReadText(setting);
-            }
+            var textByClass = run.Value ?? new Dictionary<string, string>(StringComparer.Ordinal);
 
             var rules = new List<FareRule>();
             for (int index = 0; index < classes.Count; index++)
             {
-                if (classes[index] is { } code && textByClass[code] is { Length: > 0 } text)
+                if (classes[index] is { } code && textByClass.TryGetValue(code, out var text) && text.Length > 0)
                 {
                     rules.Add(AirIndiaExpressFareRulesMapper.Map(results.Flights[index], text));
                 }
@@ -67,6 +64,24 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             _logger.LogInformation("AIX fare rules read. Journeys={Journeys} Classes={Classes} WithRules={WithRules} SessionId={SessionId}",
                 key.Journeys.Count, textByClass.Count, rules.Count, sessionId);
             return new ApiOkResponse(rules);
+        }
+
+        /// <summary>
+        /// The rule text of each distinct class on one session. Null when no call got a usable answer (on a kept token that
+        /// usually means it expired); a class whose call failed while another answered has empty text, as before.
+        /// </summary>
+        private static async Task<Dictionary<string, string>?> ReadRuleTextAsync(DotRezSession session, List<string?> classes, string sessionId)
+        {
+            var textByClass = new Dictionary<string, string>(StringComparer.Ordinal);
+            bool anyAnswered = false;
+            foreach (var code in classes.OfType<string>().Distinct(StringComparer.Ordinal))
+            {
+                var setting = await session.Client.FareRulesAsync(session.Account.BaseUrl, session.Session, code, sessionId, CancellationToken.None).ConfigureAwait(false);
+                anyAnswered |= setting != null;
+                textByClass[code] = AirIndiaExpressFareRulesReader.ReadText(setting);
+            }
+
+            return anyAnswered ? textByClass : null;
         }
 
         /// <summary>

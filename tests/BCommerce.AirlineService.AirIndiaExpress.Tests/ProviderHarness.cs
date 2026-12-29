@@ -38,8 +38,12 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
                 }
             };
 
-        /// <summary>A one-way search giving the EP fare 4995 on J314 / F-EP (requests 0 and 1).</summary>
-        internal async Task<(AirIndiaExpressProvider Provider, SearchResult Cached)> SearchedOneWay(int infants = 0)
+        /// <summary>
+        /// A one-way search giving the EP fare 4995 on J314 / F-EP (requests 0 and 1). Search keeps its token with the fare
+        /// (<see cref="SearchResult.JSessionId"/>, design doc §4); <paramref name="keepToken"/> false drops it, as in a flight
+        /// session cached before that change, so the next step logs in (the path most step tests use).
+        /// </summary>
+        internal async Task<(AirIndiaExpressProvider Provider, SearchResult Cached)> SearchedOneWay(int infants = 0, bool keepToken = false)
         {
             var provider = Provider();
             Handler.Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, DirectOneWay());
@@ -49,11 +53,11 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             }
 
             var cached = Assert.Single(await provider.GetSearchResults(OneWay(infants: infants)));
-            return (provider, cached);
+            return (provider, KeepOrDrop(cached, keepToken));
         }
 
-        /// <summary>A round-trip search: J314 / F-EP out (4995) and J317 / F-RT back (4000).</summary>
-        internal async Task<(AirIndiaExpressProvider Provider, SearchResult Cached)> SearchedRoundTrip()
+        /// <summary>A round-trip search: J314 / F-EP out (4995) and J317 / F-RT back (4000). <paramref name="keepToken"/>: as one-way.</summary>
+        internal async Task<(AirIndiaExpressProvider Provider, SearchResult Cached)> SearchedRoundTrip(bool keepToken = false)
         {
             var provider = Provider();
             var availability = Availability(
@@ -69,7 +73,18 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
                 });
             Handler.Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, availability);
             var cached = Assert.Single(await provider.GetSearchResults(Return()));
-            return (provider, cached);
+            return (provider, KeepOrDrop(cached, keepToken));
+        }
+
+        private static SearchResult KeepOrDrop(SearchResult cached, bool keepToken)
+        {
+            Assert.Equal(Token, cached.JSessionId);
+            if (!keepToken)
+            {
+                cached.JSessionId = null!;
+            }
+
+            return cached;
         }
     }
 }

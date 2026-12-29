@@ -72,7 +72,16 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             var client = new AirIndiaExpressClient(transport, _logger);
             var search = new SearchCall(prepared, client, login.Session!, sessionId);
             var data = await client.SearchAsync(prepared.Account.BaseUrl, search.Session, prepared.Mapping.Request!, sessionId, cancellationToken).ConfigureAwait(false);
-            return data == null ? new List<SearchResult>() : await MapAsync(search, data, cancellationToken).ConfigureAwait(false);
+            if (data == null)
+            {
+                return new List<SearchResult>();
+            }
+
+            var results = await MapAsync(search, data, cancellationToken).ConfigureAwait(false);
+            // One login per flight session (design doc §4): the token goes with each fare in JSessionId, which the Airline
+            // API keeps encrypted in the flight session and never sends to a client. Fare offers, fare rules and reprice use it.
+            results.ForEach(result => result.JSessionId = search.Session.Token);
+            return results;
         }
 
         /// <summary>Account, settings and request; null (logged) when the search must not be sent.</summary>

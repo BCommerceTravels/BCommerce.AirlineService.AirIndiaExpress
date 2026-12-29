@@ -58,8 +58,11 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Common
         /// <summary>Bundles on sale for one journey of the booking in state (design doc §12; sample 9.4).</summary>
         internal const string BundleAvailabilityPath = "api/nsk/v1/booking/bundle/availability";
 
-        /// <summary>Sells a bundle on one journey: POST {path}/{journeyKey}/{suffix} (sample 9.5).</summary>
-        internal const string BundleJourneysPath = "api/nsk/v1/booking/journeys";
+        /// <summary>
+        /// The journeys of the booking in state. DELETE removes them all (AIX sample "Delete All Journey"); a bundle is sold on
+        /// one journey with POST {path}/{journeyKey}/{suffix} (sample 9.5).
+        /// </summary>
+        internal const string JourneysPath = "api/nsk/v1/booking/journeys";
 
         internal const string BundleSuffix = "bundles";
 
