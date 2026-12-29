@@ -70,7 +70,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                     return null;
                 }
 
-                offers.Add(AirIndiaExpressBundleMapper.Offers(data, journey.JourneyKey, pricing, session.Settings.BundleNames, leftOut));
+                offers.Add(AirIndiaExpressBundleMapper.Offers(data, journey.JourneyKey, pricing, leftOut));
             }
 
             return offers;
