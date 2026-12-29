@@ -31,7 +31,19 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? Currency { get; init; }
 
+        /// <summary>
+        /// AIX's price (with GST) of every extra BookSSR sold into the booking in progress; Pay Now pays <see cref="Total"/>
+        /// plus this. Null until BookSSR has run (design doc §9 "BookSSR and Pay Now").
+        /// </summary>
+        [JsonPropertyName("x")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public decimal? Extras { get; init; }
+
         internal string Format() => JsonSerializer.Serialize(this);
+
+        /// <summary>This key with the extras BookSSR sold.</summary>
+        internal AirIndiaExpressSellKey WithExtras(decimal extras) =>
+            new() { Version = Version, Journeys = Journeys, Total = Total, Currency = Currency, Extras = extras };
 
         /// <summary>False for anything that is not a version-1 key with at least one complete journey.</summary>
         internal static bool TryParse(string? value, out AirIndiaExpressSellKey key)

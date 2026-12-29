@@ -53,8 +53,16 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             ssrs
         };
 
-        internal static string SsrAvailability(object[] journeySsrs, object[] legSsrs) =>
-            JsonSerializer.Serialize(new { data = new { journeySsrs, segmentSsrs = Array.Empty<object>(), legSsrs } });
+        internal static string SsrAvailability(object[] journeySsrs, object[] legSsrs, object[]? segmentSsrs = null) =>
+            JsonSerializer.Serialize(new { data = new { journeySsrs, segmentSsrs = segmentSsrs ?? Array.Empty<object>(), legSsrs } });
+
+        /// <summary>One segment of segmentSsrs (sample 14: segmentKey, segmentDetails with identifier and stations, ssrs).</summary>
+        internal static object SegmentSsrs(string flight, string origin, string destination, params object[] ssrs) => new
+        {
+            segmentKey = $"S-{flight}-{origin}{destination}",
+            segmentDetails = new { identifier = new { identifier = flight, carrierCode = "I5" }, origin, destination, departureDate = "2026-04-14T00:00:00" },
+            ssrs
+        };
 
         internal static NavitaireSsrAvailabilityData ParseSsrs(string json) => NavitaireTransport.ReadEnvelope<NavitaireSsrAvailabilityData>(json)!.Data!;
 

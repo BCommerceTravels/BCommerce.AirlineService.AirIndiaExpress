@@ -28,6 +28,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
 
         private const string EmptyJsonBody = "{}";
 
+        /// <summary>dotREZ's error code when the session holds no booking in state.</summary>
+        internal const string NoBookingInStateCode = "nsk:Booking:NoBookingInState";
+
         private readonly NavitaireTransport _transport;
         private readonly ILogger _logger;
 
@@ -116,7 +119,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 return false;
             }
 
-            if (answer.IsSuccess || answer.StatusCode == (int)HttpStatusCode.NotFound)
+            string? errorCode = answer.IsSuccess ? null : NavitaireTransport.ReadErrorCode(answer.Body);
+            if (answer.IsSuccess || answer.StatusCode == (int)HttpStatusCode.NotFound || IsNothingToClear(answer.StatusCode, errorCode))
             {
                 _logger.LogInformation("AIX {Operation} done. StatusCode={StatusCode} ElapsedMs={ElapsedMs} SessionId={SessionId}",
                     call.Operation, answer.StatusCode, answer.ElapsedMs, call.SessionId);
@@ -124,9 +128,16 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             }
 
             _logger.LogWarning("AIX {Operation} refused. StatusCode={StatusCode} ErrorCode={ErrorCode} ElapsedMs={ElapsedMs} SessionId={SessionId}",
-                call.Operation, answer.StatusCode, NavitaireTransport.ReadErrorCode(answer.Body), answer.ElapsedMs, call.SessionId);
+                call.Operation, answer.StatusCode, errorCode, answer.ElapsedMs, call.SessionId);
             return false;
         }
+
+        /// <summary>
+        /// AIX answers a DELETE of the journeys of an empty draft with 400 <c>nsk:Booking:NoBookingInState</c> (staging,
+        /// 2026-12-29): there is nothing to clear, so the kept token is ready to sell.
+        /// </summary>
+        private static bool IsNothingToClear(int statusCode, string? errorCode) =>
+            statusCode == (int)HttpStatusCode.BadRequest && string.Equals(errorCode, NoBookingInStateCode, StringComparison.OrdinalIgnoreCase);
 
         private async Task<T?> PostForDataAsync<T>(NavitaireCall call, string body, CancellationToken cancellationToken) where T : class
         {

@@ -17,6 +17,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Auth
             UserName = userName;
             Password = password;
             RejectedLoginKey = AirIndiaExpressConstants.RejectedLoginKeyPrefix + Hash($"{BaseUrl}|{DomainCode}|{UserName}|{Password}");
+            CacheScope = Hash($"{BaseUrl}|{DomainCode}|{UserName}");
         }
 
         /// <summary>The dotREZ host without a trailing slash, e.g. https://dotrezapi.test.I5.navitaire.com.</summary>
@@ -33,6 +34,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Auth
         /// corrected password is tried at once instead of waiting for the remembered refusal to expire.
         /// </summary>
         internal string RejectedLoginKey { get; }
+
+        /// <summary>Scopes this account's in-memory entries (SHA-256 of host, domain and user; never the password).</summary>
+        internal string CacheScope { get; }
 
         public override string ToString() => $"AirIndiaExpressAccount {{ BaseUrl = {BaseUrl}, DomainCode = {DomainCode} }}";
 

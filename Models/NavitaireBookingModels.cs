@@ -83,13 +83,19 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Models
         public NavitaireName Name { get; init; } = new();
     }
 
-    /// <summary>POST api/nsk/v2/booking/ssrs/{ssrKey}.</summary>
-    internal sealed class NavitaireSellSsrRequest
+    /// <summary>POST api/nsk/v3/booking/ssrs: every chosen SSR of every passenger in one call (design doc §9).</summary>
+    internal sealed class NavitaireSellSsrsRequest
     {
-        public int Count { get; init; } = 1;
-        public string Note { get; init; } = string.Empty;
+        public List<NavitaireSsrSaleKey> Keys { get; init; } = new();
         public bool ForceWaveOnSell { get; init; }
         public string CurrencyCode { get; init; } = string.Empty;
+    }
+
+    /// <summary>One SSR of the bulk sale: the key names the passenger and the journey, segment or leg.</summary>
+    internal sealed class NavitaireSsrSaleKey
+    {
+        public string SsrKey { get; init; } = string.Empty;
+        public int Count { get; init; } = 1;
     }
 
     /// <summary>POST api/nsk/v2/booking/passengers/{passengerKey}/seats/{unitKey}.</summary>

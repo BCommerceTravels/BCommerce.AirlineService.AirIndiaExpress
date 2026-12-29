@@ -89,8 +89,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Common
         /// <summary>dotREZ document type of a passport.</summary>
         internal const string PassportDocumentType = "P";
 
-        /// <summary>POST {path}/{ssrKey}.</summary>
-        internal const string SellSsrPath = "api/nsk/v2/booking/ssrs";
+        /// <summary>POST: sells every SSR in the body's keys into the booking in state.</summary>
+        internal const string SellSsrsPath = "api/nsk/v3/booking/ssrs";
 
         /// <summary>POST {path}/{passengerKey}/seats/{unitKey}.</summary>
         internal const string SeatAssignmentPath = "api/nsk/v2/booking/passengers";
@@ -158,5 +158,14 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Common
 
         /// <summary>Prefix of the in-memory key that remembers a refused login.</summary>
         internal const string RejectedLoginKeyPrefix = "aix:login-refused:";
+
+        /// <summary>Prefix of the in-memory key of one flight result's SSR availability (design doc §8).</summary>
+        internal const string SsrAvailabilityKeyPrefix = "aix:ssrs:";
+
+        /// <summary>
+        /// How long one SSR availability answer serves the baggage, meal and special-request calls of a flight result: the
+        /// passenger page asks them together. Short: AIX prices SSRs dynamically, and booking re-reads them (§9).
+        /// </summary>
+        internal static readonly TimeSpan SsrAvailabilityMemory = TimeSpan.FromMinutes(10);
     }
 }
