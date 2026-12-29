@@ -47,11 +47,11 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Contains("\"currencyCode\":\"INR\"", bundles.Body);
             Assert.Contains("\"filterBundles\":true", bundles.Body);
             Assert.DoesNotContain("sourceOrganization", bundles.Body);
-            Assert.Equal(new[] { "Xtra Pack", "Xpress Biz" }, tiers.Select(t => t.FareType));
+            Assert.Equal(new[] { "VLPL", "VLPR" }, tiers.Select(t => t.FareType));
             var xtra = tiers[0];
             Assert.NotEqual(cached.FlightGuId, xtra.FlightGuId);
             Assert.Equal((cached.Price.SupplierPrice + XtraPackPrice, cached.TotalFare + (double)XtraPackPrice), (xtra.Price.SupplierPrice, xtra.TotalFare));
-            Assert.Equal("Xtra Pack includes:\n\n• Priority Baggage\n• Sandwich + Coffee\n", xtra.Flights[0][0].UapiSegmentRefKey);
+            Assert.Equal("VLPL includes:\n\n• Priority Baggage\n• Sandwich + Coffee\n", xtra.Flights[0][0].UapiSegmentRefKey);
             Assert.True(AirIndiaExpressSellKey.TryParse(xtra.JourneySellKey, out var key));
             Assert.Equal(("VLPL", XtraPackPrice), (key.Journeys[0].BundleCode, key.Journeys[0].BundlePrices!["ADT"]));
         }
@@ -70,7 +70,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
                 PathsAfterSearch());
             Assert.Contains("\"journeyKey\":\"J314\"", Handler.Requests[^2].Body);
             Assert.Contains("\"journeyKey\":\"J317\"", Handler.Requests[^1].Body);
-            Assert.Equal(new[] { "Economy Sale Fare-Xtra Pack", "Xtra Pack-Economy Sale Fare", "Xtra Pack-Xtra Pack" }, tiers.Select(t => t.FareType));
+            Assert.Equal(new[] { "Economy Sale Fare-VLPL", "VLPL-Economy Sale Fare", "VLPL-VLPL" }, tiers.Select(t => t.FareType));
             Assert.Equal(cached.Price.SupplierPrice + 1600m, tiers[2].Price.SupplierPrice);
         }
 
@@ -133,21 +133,22 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         }
 
         [Fact]
-        public async Task Configured_bundle_names_are_shown()
+        public async Task A_bundle_is_labelled_by_its_code_even_with_an_old_bundle_names_setting()
         {
+            // "BundleNames" was a supplier setting until 2026-12-29; a row left behind must not change the label.
             var provider = _harness.Provider(new Dictionary<string, string>
             {
                 ["DomainCode"] = "TOP",
                 ["UserName"] = "APIUSER",
                 ["Password"] = Password,
-                [AirIndiaExpressConfigKeys.BundleNames] = "VLPL:Value Plus"
+                ["BundleNames"] = "VLPL:Value Plus"
             });
             Handler.Enqueue(HttpStatusCode.OK, LoginOk).Enqueue(HttpStatusCode.OK, DirectOneWay());
             var cached = Assert.Single(await provider.GetSearchResults(OneWay()));
             EnqueueSold();
             Handler.Enqueue(HttpStatusCode.OK, BundleAvailability(XtraPack("J314")));
 
-            Assert.Equal("Value Plus", Assert.Single(Tiers(await provider.GetFareOptions(cached))).FareType);
+            Assert.Equal("VLPL", Assert.Single(Tiers(await provider.GetFareOptions(cached))).FareType);
         }
 
         [Fact]
@@ -164,7 +165,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             // The quote prices the fare; reprice then sells the journey for its baggage allowance (no answer queued: kept).
             Assert.Single(Handler.Requests, r => r.Uri.EndsWith("/api/nsk/v2/bookings/quote", StringComparison.Ordinal));
             Assert.Equal((4995m + XtraPackPrice, 4995d + (double)XtraPackPrice), (repriced.Price.SupplierPrice, repriced.TotalFare));
-            Assert.Equal((tier.FlightGuId, tier.JourneySellKey, "Xtra Pack"), (repriced.FlightGuId, repriced.JourneySellKey, repriced.FareType));
+            Assert.Equal((tier.FlightGuId, tier.JourneySellKey, "VLPL"), (repriced.FlightGuId, repriced.JourneySellKey, repriced.FareType));
             Assert.Equal(tier.Flights[0][0].UapiSegmentRefKey, repriced.Flights[0][0].UapiSegmentRefKey);
             Assert.True(AirIndiaExpressSellKey.TryParse(repriced.TransactionIdentifier, out var confirmed));
             Assert.Equal((4995m + XtraPackPrice, "VLPL"), (confirmed.Total, confirmed.Journeys[0].BundleCode));

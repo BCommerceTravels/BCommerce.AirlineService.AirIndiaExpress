@@ -1,11 +1,8 @@
 namespace BCommerce.AirlineService.AirIndiaExpress.Common
 {
-    /// <summary>Optional supplier config keys (SuppConfigList), with their defaults (design doc §5, §12).</summary>
+    /// <summary>Optional supplier config keys (SuppConfigList), with their defaults (design doc §5).</summary>
     internal static class AirIndiaExpressConfigKeys
     {
-        /// <summary>Display name per bundle code: "VLPR:Xpress Biz,VLPS:Xpress Value" (FareOffers, design doc §12).</summary>
-        internal const string BundleNames = "BundleNames";
-
         /// <summary>Comma list of dotREZ fare types: R retail, MC corporate, SC SME.</summary>
         internal const string FareTypes = "FareTypes";
 

@@ -7,7 +7,10 @@ using BCommerce.Shared.Models;
 
 namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
 {
-    /// <summary>A bundle on sale on one journey: its code, display name, contents text and price per passenger by type code.</summary>
+    /// <summary>
+    /// A bundle on sale on one journey: its code, the label shown for it (the code: owner decision 2026-12-29), contents text and
+    /// price per passenger by type code.
+    /// </summary>
     internal sealed record BundleOffer(string Code, string Name, string? Contents, IReadOnlyDictionary<string, decimal> Prices);
 
     /// <summary>
@@ -18,9 +21,6 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
     {
         private const string FareTypeSeparator = "-";
 
-        /// <summary>The UI splits fare types on "|" (as CoreFares), so a name never carries one.</summary>
-        private const string UiSeparator = "|";
-        private const string UiSeparatorReplacement = "/";
         private const string ContentsHeading = " includes:";
         private const string ContentsBullet = "• ";
 
@@ -38,12 +38,12 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
         /// Anything else (no price, a missing or zero price row, no code) is added to <paramref name="leftOut"/>.
         /// </summary>
         internal static List<BundleOffer> Offers(IReadOnlyList<NavitaireBundleOffer?>? data, string journeyKey, PricingContext pricing,
-            IReadOnlyDictionary<string, string>? names, List<string> leftOut)
+            List<string> leftOut)
         {
             var offers = new List<BundleOffer>();
             foreach (var bundle in (data ?? Array.Empty<NavitaireBundleOffer?>()).Where(b => b != null))
             {
-                var offer = Offer(bundle!, journeyKey, pricing, names, out var reason);
+                var offer = Offer(bundle!, journeyKey, pricing, out var reason);
                 if (offer == null)
                 {
                     leftOut.Add($"{bundle!.BundleCode ?? "(no code)"}: {reason}");
@@ -61,7 +61,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             return offers;
         }
 
-        private static BundleOffer? Offer(NavitaireBundleOffer bundle, string journeyKey, PricingContext pricing, IReadOnlyDictionary<string, string>? names, out string reason)
+        private static BundleOffer? Offer(NavitaireBundleOffer bundle, string journeyKey, PricingContext pricing, out string reason)
         {
             string code = (bundle.BundleCode ?? string.Empty).Trim().ToUpperInvariant();
             if (code.Length == 0 || !bundle.HasPrice)
@@ -91,9 +91,10 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             }
 
             var included = rows.Where(p => p?.IncludedSsrs != null).SelectMany(p => p!.IncludedSsrs!).Where(s => s != null).Select(s => s!).ToList();
-            string name = DisplayName(code, names, included);
             reason = string.Empty;
-            return new BundleOffer(code, name, ContentsText(name, code, included), prices);
+            // The label is the bundle code (owner decision 2026-12-29): AIX names a bundle's marker SSR after a meal on some
+            // bundles (NCOC "Cheddar Chives Omelette with Filter Coffee"), so that name is not used as the bundle's label.
+            return new BundleOffer(code, code, ContentsText(code, included), prices);
         }
 
         /// <summary>The price rows of the asked journey: by dictionary key, or by the entry's own journey key.</summary>
@@ -111,16 +112,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             return entry?.Prices is { Count: > 0 } prices ? prices : null;
         }
 
-        /// <summary>The configured name, else the name of the bundle's own marker SSR (same code), else the code.</summary>
-        internal static string DisplayName(string code, IReadOnlyDictionary<string, string>? names, IReadOnlyList<NavitaireBundleIncludedSsr> included)
-        {
-            string? name = names != null && names.TryGetValue(code, out var configured) ? configured : null;
-            name ??= included.Where(s => IsMarker(s, code)).Select(SsrName).FirstOrDefault(n => n != null);
-            return (string.IsNullOrWhiteSpace(name) ? code : name.Trim()).Replace(UiSeparator, UiSeparatorReplacement, StringComparison.Ordinal);
-        }
-
-        /// <summary>"Xtra Pack includes:" and one bullet per included SSR (the marker is not listed); null when none is named.</summary>
-        internal static string? ContentsText(string name, string code, IReadOnlyList<NavitaireBundleIncludedSsr> included)
+        /// <summary>"VLPL includes:" and one bullet per included SSR (the bundle's own marker SSR is not listed); null when none is named.</summary>
+        internal static string? ContentsText(string code, IReadOnlyList<NavitaireBundleIncludedSsr> included)
         {
             var items = included.Where(s => !IsMarker(s, code)).Select(SsrName).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (items.Count == 0)
@@ -128,7 +121,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                 return null;
             }
 
-            var text = new StringBuilder().Append(name).Append(ContentsHeading).Append("\n\n");
+            var text = new StringBuilder().Append(code).Append(ContentsHeading).Append("\n\n");
             foreach (var item in items)
             {
                 text.Append(ContentsBullet).Append(item).Append('\n');

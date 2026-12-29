@@ -353,7 +353,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Single(Handler.Requests);
         }
 
-        /// <summary>A repriced FareOffers tier: J314 with the Xtra Pack (900 per adult), confirmed at fare + bundle.</summary>
+        /// <summary>A repriced FareOffers tier: J314 with bundle VLPL (Xtra Pack, 900 per adult), confirmed at fare + bundle.</summary>
         private static string BundleKey(decimal bundlePrice = 900m) => new AirIndiaExpressSellKey
         {
             Journeys = new List<AirIndiaExpressJourneySellKey>

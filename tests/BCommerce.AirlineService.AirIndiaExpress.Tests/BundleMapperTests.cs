@@ -13,40 +13,42 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         private static readonly PricingContext OneAdult = new(1, 0, false);
         private static readonly PricingContext TwoAdultsOneChild = new(2, 1, false);
 
-        private static List<BundleOffer> Offers(string json, PricingContext pricing, List<string> leftOut, IReadOnlyDictionary<string, string>? names = null) =>
-            AirIndiaExpressBundleMapper.Offers(ParseBundles(json), "J314", pricing, names, leftOut);
+        private static List<BundleOffer> Offers(string json, PricingContext pricing, List<string> leftOut) =>
+            AirIndiaExpressBundleMapper.Offers(ParseBundles(json), "J314", pricing, leftOut);
 
         [Fact]
-        public void A_priced_bundle_is_named_by_its_marker_ssr_and_lists_the_other_ssrs()
+        public void A_priced_bundle_is_labelled_by_its_code_and_lists_the_other_ssrs()
         {
             var leftOut = new List<string>();
 
             var offer = Assert.Single(Offers(BundleAvailability(NoBundle("J314"), XtraPack("J314")), OneAdult, leftOut));
 
-            Assert.Equal(("VLPL", "Xtra Pack", 900m), (offer.Code, offer.Name, offer.Prices["ADT"]));
-            Assert.Equal("Xtra Pack includes:\n\n• Priority Baggage\n• Sandwich + Coffee\n", offer.Contents);
+            Assert.Equal(("VLPL", "VLPL", 900m), (offer.Code, offer.Name, offer.Prices["ADT"]));
+            Assert.Equal("VLPL includes:\n\n• Priority Baggage\n• Sandwich + Coffee\n", offer.Contents);
             Assert.Contains(leftOut, r => r.StartsWith("DEL: not on sale", StringComparison.Ordinal));
         }
 
         [Fact]
-        public void The_configured_name_wins_and_never_carries_the_ui_separator()
+        public void A_meal_named_marker_ssr_is_never_the_label()
         {
-            var names = AirIndiaExpressSearchSettings.BaggageMap("VLPL:Xtra|Pack Plus");
+            // AIX test system 2026-12-29: bundle NCOC's own SSR is named after a meal.
+            var meal = Bundle("NCOC", "J314", new[] { ("NCOC", "Cheddar Chives Omelette with Filter Coffee"), ("HCFI", "Filter Coffee") }, ("ADT", 3m));
 
-            var offer = Assert.Single(Offers(BundleAvailability(XtraPack("J314")), OneAdult, new List<string>(), names));
+            var offer = Assert.Single(Offers(BundleAvailability(meal), OneAdult, new List<string>()));
 
-            Assert.Equal("Xtra/Pack Plus", offer.Name);
-            Assert.StartsWith("Xtra/Pack Plus includes:", offer.Contents);
+            Assert.Equal("NCOC", offer.Name);
+            Assert.Equal("NCOC includes:\n\n• Filter Coffee\n", offer.Contents);
+            Assert.DoesNotContain("Omelette", offer.Contents);
         }
 
         [Fact]
-        public void Without_a_configured_or_marker_name_the_code_is_shown_and_no_contents()
+        public void The_code_is_upper_cased_and_trimmed_and_a_bundle_with_nothing_named_has_no_contents()
         {
-            var bare = Bundle("VLPX", "J314", Array.Empty<(string, string)>(), ("ADT", 100m));
+            var bare = Bundle(" vlpx ", "J314", Array.Empty<(string, string)>(), ("ADT", 100m));
 
             var offer = Assert.Single(Offers(BundleAvailability(bare), OneAdult, new List<string>()));
 
-            Assert.Equal(("VLPX", (string?)null), (offer.Name, offer.Contents));
+            Assert.Equal(("VLPX", "VLPX", (string?)null), (offer.Code, offer.Name, offer.Contents));
         }
 
         [Fact]
@@ -83,8 +85,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         [Fact]
         public void No_answer_gives_no_offers()
         {
-            Assert.Empty(AirIndiaExpressBundleMapper.Offers(null, "J314", OneAdult, null, new List<string>()));
-            Assert.Empty(AirIndiaExpressBundleMapper.Offers(new List<NavitaireBundleOffer?> { null }, "J314", OneAdult, null, new List<string>()));
+            Assert.Empty(AirIndiaExpressBundleMapper.Offers(null, "J314", OneAdult, new List<string>()));
+            Assert.Empty(AirIndiaExpressBundleMapper.Offers(new List<NavitaireBundleOffer?> { null }, "J314", OneAdult, new List<string>()));
         }
 
         [Fact]
