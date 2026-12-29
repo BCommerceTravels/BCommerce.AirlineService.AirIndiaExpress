@@ -7,10 +7,10 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Common
     {
         /// <summary>
         /// The platform source of AIX results, and so the supplier row name the Airline API matches (SupplierName ==
-        /// BookingSource.ToString(), so the row is named "AirIndiaExpressIntl"); a search asks for it with the source code
-        /// "IX" (its Description). Owner decision 2026-12-26 (design doc §11). Change it here only.
+        /// BookingSource.ToString(), so the row is named "AirIndiaExpress"); a search asks for it with the source code
+        /// "IX" (its Description). Owner decisions 2026-12-26 and 2026-12-29 (name AirIndiaExpress; design doc §11). Change it here only.
         /// </summary>
-        internal const BookingSource Source = BookingSource.AirIndiaExpressIntl;
+        internal const BookingSource Source = BookingSource.AirIndiaExpress;
 
         /// <summary>AIX's IATA carrier code.</summary>
         internal const string CarrierCode = "I5";

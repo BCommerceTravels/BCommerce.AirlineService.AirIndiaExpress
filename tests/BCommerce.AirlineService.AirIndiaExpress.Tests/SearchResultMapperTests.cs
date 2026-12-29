@@ -43,7 +43,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Equal((4995d, 4426d, 569d), (result.TotalFare, result.BaseFare, result.Tax));
             Assert.Equal(("INR", 4995m, 4426m, 569m, 1m), (result.Price.SupplierCurrency, result.Price.SupplierPrice, result.Price.SupBaseFare, result.Price.SupBaseTax, result.Price.RateOfExchange));
             Assert.Equal("AED", result.Currency);
-            Assert.Equal((BookingSource.AirIndiaExpressIntl, "AirIndiaExpressIntl", "I5", "I5"), (result.ResultBookingSource, result.SourceName, result.Airline, result.ValidatingAirline));
+            Assert.Equal((BookingSource.AirIndiaExpress, "AirIndiaExpress", "I5", "I5"), (result.ResultBookingSource, result.SourceName, result.Airline, result.ValidatingAirline));
             Assert.True(result.IsLCC);
             Assert.True(result.NonRefundable);
             Assert.Equal("Economy Sale Fare", result.FareType);
