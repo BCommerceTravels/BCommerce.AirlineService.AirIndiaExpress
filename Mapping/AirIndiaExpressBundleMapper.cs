@@ -197,10 +197,16 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                 {
                     JourneyKey = journey.JourneyKey,
                     FareAvailabilityKey = journey.FareAvailabilityKey,
+                    ProductClass = journey.ProductClass,
                     BundleCode = offer.Code,
                     BundlePrices = new Dictionary<string, decimal>(offer.Prices, StringComparer.OrdinalIgnoreCase)
                 }
-                : new AirIndiaExpressJourneySellKey { JourneyKey = journey.JourneyKey, FareAvailabilityKey = journey.FareAvailabilityKey }).ToList()
+                : new AirIndiaExpressJourneySellKey
+                {
+                    JourneyKey = journey.JourneyKey,
+                    FareAvailabilityKey = journey.FareAvailabilityKey,
+                    ProductClass = journey.ProductClass
+                }).ToList()
         };
 
         /// <summary>The bundle's name and contents on each segment of its journey; FareType = the names per journey.</summary>

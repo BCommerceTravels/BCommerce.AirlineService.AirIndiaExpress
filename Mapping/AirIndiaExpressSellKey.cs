@@ -70,6 +70,14 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
         [JsonPropertyName("fk")]
         public string FareAvailabilityKey { get; init; } = string.Empty;
 
+        /// <summary>
+        /// The journey's dotREZ product class (EC, EP, SM …), which names its fare rules (design doc §7). Null in keys cached
+        /// before it was added.
+        /// </summary>
+        [JsonPropertyName("pc")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ProductClass { get; init; }
+
         /// <summary>The bundle a FareOffers tier adds on this journey (design doc §12); null for the plain fare.</summary>
         [JsonPropertyName("b")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

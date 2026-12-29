@@ -244,7 +244,12 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
 
         private static AirIndiaExpressSellKey SellKey(IReadOnlyList<PricedJourney> journeys) => new()
         {
-            Journeys = journeys.Select(j => new AirIndiaExpressJourneySellKey { JourneyKey = j.JourneyKey, FareAvailabilityKey = j.FareAvailabilityKey }).ToList()
+            Journeys = journeys.Select(j => new AirIndiaExpressJourneySellKey
+            {
+                JourneyKey = j.JourneyKey,
+                FareAvailabilityKey = j.FareAvailabilityKey,
+                ProductClass = AirIndiaExpressProductClasses.CodeOf(j.SegmentFares[0].ProductClass)
+            }).ToList()
         };
 
         /// <summary>Every journey of a trip, over all its markets (nearby airports give more than one).</summary>

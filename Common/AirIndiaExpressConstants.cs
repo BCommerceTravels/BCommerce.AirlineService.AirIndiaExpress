@@ -30,8 +30,11 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Common
         internal static readonly TimeSpan AvailabilityTimeout = TimeSpan.FromSeconds(30);
         internal static readonly TimeSpan QuoteTimeout = TimeSpan.FromSeconds(20);
 
-        /// <summary>Fare rules of one fare (spec §3.13): GET {path}/{fareAvailabilityKey}.</summary>
-        internal const string FareRulesPath = "api/nsk/v1/fareRules";
+        /// <summary>Fare rules of one product class (every AIX sample; design doc §7): POST with <see cref="FareRulesSettingPrefix"/> + class.</summary>
+        internal const string FareRulesPath = "api/nsk/v1/resources/settings";
+
+        /// <summary>The resource path of a product class's fare rules, completed with the class code (EC, EP, SM …).</summary>
+        internal const string FareRulesSettingPrefix = "Web/DotREZ/Settings/FareRules/";
 
         internal static readonly TimeSpan FareRulesTimeout = TimeSpan.FromSeconds(20);
 
@@ -49,10 +52,10 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Common
         /// <summary>Deadline of each extras call (trip/sell, SSR availability, seat map, bundle availability).</summary>
         internal static readonly TimeSpan ExtrasTimeout = TimeSpan.FromSeconds(20);
 
-        /// <summary>Bundles on sale for one journey of the booking in state (design doc §12; sample 9.4).</summary>
         /// <summary>The free cabin and check-in allowance of the booking in state, per passenger and journey (spec §3.14).</summary>
         internal const string BaggageAllowancesPath = "api/nsk/v1/booking/baggageAllowances";
 
+        /// <summary>Bundles on sale for one journey of the booking in state (design doc §12; sample 9.4).</summary>
         internal const string BundleAvailabilityPath = "api/nsk/v1/booking/bundle/availability";
 
         /// <summary>Sells a bundle on one journey: POST {path}/{journeyKey}/{suffix} (sample 9.5).</summary>
