@@ -20,9 +20,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Common
         private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(2);
 
         // "password" (token request credentials) and "token" (token response data.token); then the personal data of the
-        // booking calls and the booking read (names, birth dates, e-mail, phone, address, GSTIN, documents).
+        // booking calls and the booking read (names, birth dates, e-mail, phone, address, GSTIN, passport numbers and expiry dates).
         private static readonly Regex SecretJsonProperty = new(
-            @"(?<key>""(?:password|newPassword|token|first|middle|last|dateOfBirth|emailAddress|number|lineOne|lineTwo|lineThree|postalCode|customerNumber|companyName|documentNumber)""\s*:\s*)""(?:[^""\\]|\\.)*""",
+            @"(?<key>""(?:password|newPassword|token|first|middle|last|dateOfBirth|emailAddress|number|lineOne|lineTwo|lineThree|postalCode|customerNumber|companyName|documentNumber|expirationDate)""\s*:\s*)""(?:[^""\\]|\\.)*""",
             PatternOptions, MatchTimeout);
 
         // dotREZ carries the session token as the raw "Authorization" header value on every call after login.

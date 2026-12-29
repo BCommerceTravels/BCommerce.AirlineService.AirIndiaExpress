@@ -90,5 +90,28 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Contains("\"currencyCode\":\"INR\"", body);
             Assert.Contains("\"installments\":1", body);
         }
+
+        [Fact]
+        public void A_passport_is_sent_as_document_type_p_with_capitals_and_no_title()
+        {
+            var body = NavitaireTransport.Serialize(AirIndiaExpressBookingRequests.Passport(WithPassport(Adult())));
+
+            Assert.Contains("\"documentTypeCode\":\"P\"", body);
+            Assert.Contains("\"number\":\"Z1234567\"", body);
+            Assert.Contains("\"expirationDate\":\"2031-01-01\"", body);
+            Assert.Contains("\"issuedByCode\":\"IN\"", body);
+            Assert.Contains("\"nationality\":\"IN\"", body);
+            Assert.Contains("\"gender\":\"Female\"", body);
+            Assert.Contains("\"dateOfBirth\":\"1990-02-03\"", body);
+            Assert.Contains("\"name\":{\"first\":\"Asha\",\"last\":\"Verma\"}", body);
+        }
+
+        [Fact]
+        public void An_adult_passport_without_a_birth_date_sends_none()
+        {
+            var adult = WithPassport(Adult());
+            adult.DateOfBirth = default;
+            Assert.Null(AirIndiaExpressBookingRequests.Passport(adult).DateOfBirth);
+        }
     }
 }

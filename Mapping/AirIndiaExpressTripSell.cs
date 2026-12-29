@@ -54,6 +54,10 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             return adults.Count == plan.Adults && children.Count == plan.Children ? adults.Concat(children).ToList() : null;
         }
 
+        /// <summary>True when AIX marks any sold segment international (passports are then required, business spec 3.3).</summary>
+        internal static bool IsInternational(NavitaireBookingData? booking) =>
+            booking?.Journeys?.Any(j => j?.Segments?.Any(s => s?.International == true) == true) == true;
+
         private static List<string> KeysOf(IEnumerable<(string? Key, string? Type)> passengers, string type) =>
             passengers.Where(p => p.Type == type).Select(p => p.Key!).OrderBy(k => k, StringComparer.Ordinal).ToList();
 

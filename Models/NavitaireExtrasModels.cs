@@ -38,6 +38,20 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Models
 
         /// <summary>Per passenger key ("MCFBRFQ-"), with its type code (ADT, CHD).</summary>
         public Dictionary<string, NavitaireBookingPassenger?>? Passengers { get; init; }
+
+        /// <summary>The sold journeys: only their segments' international flag is read.</summary>
+        public List<NavitaireSoldJourney?>? Journeys { get; init; }
+    }
+
+    internal sealed class NavitaireSoldJourney
+    {
+        public List<NavitaireSoldSegment?>? Segments { get; init; }
+    }
+
+    internal sealed class NavitaireSoldSegment
+    {
+        /// <summary>AIX's own flag: true when the segment crosses a border (passports required, business spec 3.3).</summary>
+        public bool International { get; init; }
     }
 
     internal sealed class NavitaireBookingInfo

@@ -78,6 +78,17 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Common
 
         internal const string InfantSuffix = "infant";
 
+        /// <summary>
+        /// Passports (international only, business spec 3.3): POST {path}/{passengerKey}/documents and
+        /// POST {path}/{adultKey}/infant/documents (sample "International/Connecting" 10–12).
+        /// </summary>
+        internal const string PassengerDocumentsPath = "api/nsk/v2/booking/passengers";
+
+        internal const string DocumentsSuffix = "documents";
+
+        /// <summary>dotREZ document type of a passport.</summary>
+        internal const string PassportDocumentType = "P";
+
         /// <summary>POST {path}/{ssrKey}.</summary>
         internal const string SellSsrPath = "api/nsk/v2/booking/ssrs";
 
@@ -106,6 +117,14 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Common
 
         /// <summary>Spec: at most 9 adults and children in one PNR (infants are extra).</summary>
         internal const int MaxSeatedPassengers = 9;
+
+        /// <summary>Business spec 3.4: at most 4 infants in one booking.</summary>
+        internal const int MaxInfants = 4;
+
+        /// <summary>Business spec 3.4: an infant is 9 days to 2 years old on the date of departure.</summary>
+        internal const int InfantMinAgeDays = 9;
+
+        internal const int InfantMaxAgeYears = 2;
 
         /// <summary>The platform's "direct flights only" MaxStops value.</summary>
         internal const string DirectOnlyMaxStops = "0";

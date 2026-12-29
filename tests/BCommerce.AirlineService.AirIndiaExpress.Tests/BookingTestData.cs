@@ -64,6 +64,16 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Nationality = new Country { CountryCode = "IN" }
         };
 
+        internal static readonly DateTime PassportExpiry = new(2031, 1, 1);
+
+        /// <summary>The passenger with a passport (issuing country from the nationality, as the UI sends most often).</summary>
+        internal static FlightPassenger WithPassport(FlightPassenger passenger, string number = "z1234567")
+        {
+            passenger.PassportNo = number;
+            passenger.PassportExpiry = PassportExpiry;
+            return passenger;
+        }
+
         internal static FlightItinerary Itinerary(FlightInfo[] segments, params FlightPassenger[] passengers) => new()
         {
             Segments = segments,
