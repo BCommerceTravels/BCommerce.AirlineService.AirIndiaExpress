@@ -15,6 +15,8 @@
   <!-- The same AirlineService.Shared version the Airline API runs on (main), so the package adds no version drift. -->
   <ItemGroup>
     <PackageReference Include="BCommerce.AirlineService.Shared" Version="255.0.0" />
+    <!-- Direct pin: BookingSource.AirIndiaExpress (renamed from AirIndiaExpressIntl, value 14 "IX") is in Shared 467+. -->
+    <PackageReference Include="BCommerce.Shared" Version="467.0.0" />
   </ItemGroup>
 
   <ItemGroup>

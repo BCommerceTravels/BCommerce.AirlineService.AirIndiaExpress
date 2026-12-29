@@ -47,18 +47,15 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 NavitaireTransport.Serialize(request), cancellationToken);
 
         /// <summary>
-        /// The fare rules of one fare, as raw JSON: AIX has not shown the answer's shape (design doc §7), so the reader
-        /// decides what is rule text.
+        /// The fare rules of one product class (design doc §7): POST resources/settings with the class's resource path.
+        /// <paramref name="productClass"/> must already be a safe code (<c>AirIndiaExpressProductClasses.CodeOf</c>).
         /// </summary>
-        internal async Task<JsonElement?> FareRulesAsync(string baseUrl, NavitaireSession session, string fareAvailabilityKey, string? sessionId,
-            CancellationToken cancellationToken)
-        {
-            var call = new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.FareRulesPath}/{Uri.EscapeDataString(fareAvailabilityKey)}",
-                session, FareRulesOperation, AirIndiaExpressConstants.FareRulesTimeout, sessionId);
-            var answer = await _transport.GetAsync(call, cancellationToken).ConfigureAwait(false);
-            var data = ReadData<JsonElement>(call, answer);
-            return data.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : data;
-        }
+        internal Task<NavitaireResourceSetting?> FareRulesAsync(string baseUrl, NavitaireSession session, string productClass, string? sessionId,
+            CancellationToken cancellationToken) =>
+            PostForDataAsync<NavitaireResourceSetting>(
+                new NavitaireCall($"{baseUrl}/{AirIndiaExpressConstants.FareRulesPath}", session, FareRulesOperation, AirIndiaExpressConstants.FareRulesTimeout, sessionId),
+                NavitaireTransport.Serialize(new NavitaireResourceSettingRequest { Path = AirIndiaExpressConstants.FareRulesSettingPrefix + productClass }),
+                cancellationToken);
 
         /// <summary>Sells the journeys into the session's booking in state; the answer is that booking (its passenger keys).</summary>
         internal Task<NavitaireBookingData?> TripSellAsync(string baseUrl, NavitaireSession session, NavitaireTripSellRequest request, string? sessionId,

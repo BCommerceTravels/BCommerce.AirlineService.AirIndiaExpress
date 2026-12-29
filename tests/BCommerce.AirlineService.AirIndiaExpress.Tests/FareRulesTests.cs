@@ -1,5 +1,5 @@
-using System.Text.Json;
 using BCommerce.AirlineService.AirIndiaExpress.Mapping;
+using BCommerce.AirlineService.AirIndiaExpress.Models;
 using BCommerce.Shared;
 using Xunit;
 using static BCommerce.AirlineService.AirIndiaExpress.Tests.SearchTestData;
@@ -8,47 +8,76 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
 {
     public class FareRulesTests
     {
-        private static string Read(string dataJson)
-        {
-            using var document = JsonDocument.Parse(dataJson);
-            return AirIndiaExpressFareRulesReader.ReadText(document.RootElement);
-        }
+        private static string Read(string? data, string? name = "EP") =>
+            AirIndiaExpressFareRulesReader.ReadText(new NavitaireResourceSetting { Name = name, Data = data });
 
-        [Theory]
-        [InlineData("\"Cancellation: INR 3000 before 2 hours.\"")]
-        [InlineData("[\"Cancellation: INR 3000 before 2 hours.\"]")]
-        [InlineData("{\"fareRuleText\":\"Cancellation: INR 3000 before 2 hours.\"}")]
-        [InlineData("{\"fareRules\":[{\"fareKey\":\"MH5LRn4g\",\"ruleNumber\":\"INDM\",\"description\":\"Cancellation: INR 3000 before 2 hours.\"}]}")]
-        [InlineData("{\"rules\":[\"Cancellation: INR 3000 before 2 hours.\"]}")]
-        public void Rule_text_is_found_in_each_likely_shape(string data)
+        [Fact]
+        public void The_sample_answer_text_is_read_with_its_line_breaks()
         {
-            Assert.Equal("Cancellation: INR 3000 before 2 hours.", Read(data));
+            var text = Read("Corporate Value (Product Class - SM)  \r\n____\r\n\r\nHand Baggage: 7 Kg\r\nInfant Check-In Baggage: 10 Kg\r\n", "SM");
+
+            Assert.Equal("Corporate Value (Product Class - SM)  \n____\n\nHand Baggage: 7 Kg\nInfant Check-In Baggage: 10 Kg", text);
         }
 
         [Fact]
-        public void Keys_codes_and_other_values_are_not_rule_text()
+        public void Runs_of_blank_lines_become_one_paragraph_break()
         {
-            Assert.Equal(string.Empty, Read("{\"fareKey\":\"MH5LRn4g\",\"ruleCode\":\"INDM\",\"ruleNumber\":\"INDM\",\"fareBasisCode\":\"KF1M15\",\"carrierCode\":\"I5\",\"amount\":10}"));
-        }
-
-        [Fact]
-        public void Several_parts_are_kept_once_each_in_order()
-        {
-            Assert.Equal("Change: INR 2250\n\nCancellation: INR 3000", Read("{\"ruleText\":[\"Change: INR 2250\",\"Cancellation: INR 3000\",\"Change: INR 2250\"]}"));
+            Assert.Equal("Change: INR 2250\n\nCancellation: INR 3000", Read("Change: INR 2250\r\n\r\n\r\n\r\nCancellation: INR 3000"));
         }
 
         [Fact]
         public void Html_is_reduced_to_plain_text()
         {
-            Assert.Equal("Change fee\nINR 2,250 & GST", Read("\"<p><b>Change fee</b></p>INR 2,250 &amp; GST<br/>\""));
+            Assert.Equal("Change fee\nINR 2,250 & GST", Read("<p><b>Change fee</b></p>INR 2,250 &amp; GST<br/>"));
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData("   ")]
+        [InlineData("\r\n\r\n")]
+        public void Empty_answers_hold_no_text(string? data)
+        {
+            Assert.Equal(string.Empty, Read(data));
         }
 
         [Fact]
-        public void Empty_answers_hold_no_text()
+        public void No_answer_holds_no_text()
         {
-            Assert.Equal(string.Empty, Read("{}"));
-            Assert.Equal(string.Empty, Read("[]"));
-            Assert.Equal(string.Empty, Read("\"   \""));
+            Assert.Equal(string.Empty, AirIndiaExpressFareRulesReader.ReadText(null));
+        }
+
+        [Theory]
+        [InlineData("EP", "EP")]
+        [InlineData(" ep ", "EP")]
+        [InlineData("SM", "SM")]
+        [InlineData("CL", "CL")]
+        [InlineData("AB12", "AB12")]
+        [InlineData("ABCDE", null)]
+        [InlineData("E/P", null)]
+        [InlineData("E P", null)]
+        [InlineData("../EP", null)]
+        [InlineData("", null)]
+        [InlineData(null, null)]
+        [InlineData("Économie", null)]
+        public void Only_a_short_letter_or_digit_class_is_a_code(string? productClass, string? expected)
+        {
+            Assert.Equal(expected, AirIndiaExpressProductClasses.CodeOf(productClass));
+        }
+
+        [Theory]
+        [InlineData("Economy Sale Fare", "EP")]
+        [InlineData("economy regular", "EC")]
+        [InlineData("SME", "SM")]
+        [InlineData("Economy Friends & Family", "FM")]
+        [InlineData("CL", "CL")]
+        [InlineData("Xtra Pack", null)]
+        [InlineData("Value Pack", null)]
+        [InlineData("", null)]
+        [InlineData(null, null)]
+        public void A_shown_fare_type_reads_back_to_its_class(string? shown, string? expected)
+        {
+            Assert.Equal(expected, AirIndiaExpressProductClasses.CodeOfName(shown));
         }
 
         [Fact]

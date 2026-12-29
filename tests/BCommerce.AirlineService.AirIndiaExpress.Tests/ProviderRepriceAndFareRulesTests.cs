@@ -1,4 +1,5 @@
 using System.Net;
+using BCommerce.AirlineService.AirIndiaExpress.Mapping;
 using BCommerce.AirlineService.AirIndiaExpress.Providers;
 using BCommerce.Shared;
 using BCommerce.Shared.Infra.Handler;
@@ -130,41 +131,134 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Empty(Handler.Requests);
         }
 
+        private const string FareRulesSampleAnswer =
+            "{\"data\":{\"contentType\":0,\"resourceCategoryItemId\":1100027,\"resourceCategoryItemTypeCode\":\"FR\",\"name\":\"EP\",\"resourceCategoryId\":1100027,"
+            + "\"cannotDelete\":false,\"data\":\"Sale Fare (Product Class - EP)\\r\\n\\r\\nCancellation: INR 3000\\r\\nHand Baggage: 7 Kg\"}}";
+
+        private static string RuleAnswer(string text) => "{\"data\":{\"name\":\"EP\",\"data\":\"" + text + "\"}}";
+
+        /// <summary>The cached result with its journeys' product classes replaced (null = a key cached before it carried one).</summary>
+        private static SearchResult WithClasses(SearchResult cached, params string?[] classes)
+        {
+            Assert.True(AirIndiaExpressSellKey.TryParse(cached.JourneySellKey, out var key));
+            cached.JourneySellKey = new AirIndiaExpressSellKey
+            {
+                Journeys = key.Journeys.Select((journey, index) => new AirIndiaExpressJourneySellKey
+                {
+                    JourneyKey = journey.JourneyKey,
+                    FareAvailabilityKey = journey.FareAvailabilityKey,
+                    ProductClass = classes[index]
+                }).ToList()
+            }.Format();
+            return cached;
+        }
+
         [Fact]
-        public async Task Fare_rules_are_read_per_journey_with_a_get_on_its_fare_key()
+        public async Task The_search_key_carries_each_journeys_product_class()
+        {
+            var (_, cached) = await SearchedRoundTrip();
+
+            Assert.True(AirIndiaExpressSellKey.TryParse(cached.JourneySellKey, out var key));
+            Assert.All(key.Journeys, journey => Assert.Equal("EP", journey.ProductClass));
+        }
+
+        [Fact]
+        public async Task Fare_rules_are_read_with_a_post_on_the_product_class_setting()
         {
             var (provider, cached) = await SearchedOneWay();
-            Handler.Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, "{\"data\":{\"fareRuleText\":\"Cancellation: INR 3000\"}}");
+            Handler.Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, FareRulesSampleAnswer);
 
             var rules = (List<FareRule>)Assert.IsType<ApiOkResponse>(await provider.GetFareRuleList(cached)).Result;
 
             var call = Handler.Requests[3];
-            Assert.Equal("GET", call.Method);
-            Assert.EndsWith("/api/nsk/v1/fareRules/F-EP", call.Uri);
+            Assert.Equal("POST", call.Method);
+            Assert.EndsWith("/api/nsk/v1/resources/settings", call.Uri);
+            Assert.Contains("\"path\":\"Web/DotREZ/Settings/FareRules/EP\"", call.Body);
             Assert.Equal(ProviderHarness.Token, call.Authorization);
             var rule = Assert.Single(rules);
             Assert.Equal(("DEL", "BOM"), (rule.Origin, rule.Destination));
             Assert.Contains("Cancellation: INR 3000", rule.FareRuleDetail);
+            Assert.Contains("Hand Baggage: 7 Kg", rule.FareRuleDetail);
+        }
+
+        [Fact]
+        public async Task A_class_flown_both_ways_is_read_once_and_shown_on_each_journey()
+        {
+            var (provider, cached) = await SearchedRoundTrip();
+            Handler.Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, RuleAnswer("Change: INR 2250"));
+
+            var rules = (List<FareRule>)Assert.IsType<ApiOkResponse>(await provider.GetFareRuleList(cached)).Result;
+
+            Assert.Single(Handler.Requests, request => request.Uri.EndsWith("/api/nsk/v1/resources/settings", StringComparison.Ordinal));
+            Assert.Equal(new[] { ("DEL", "BOM"), ("BOM", "DEL") }, rules.Select(r => (r.Origin, r.Destination)));
+            Assert.All(rules, r => Assert.Contains("Change: INR 2250", r.FareRuleDetail));
         }
 
         [Fact]
         public async Task Only_journeys_with_rule_text_get_a_rule()
         {
             var (provider, cached) = await SearchedRoundTrip();
+            WithClasses(cached, "EP", "NT");
             Handler.Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk)
-                .Enqueue(HttpStatusCode.OK, "{\"data\":{\"fareKey\":\"x\"}}")
-                .Enqueue(HttpStatusCode.OK, "{\"data\":[\"Change: INR 2250\"]}");
+                .Enqueue(HttpStatusCode.OK, RuleAnswer(string.Empty))
+                .Enqueue(HttpStatusCode.OK, RuleAnswer("Change: INR 2250"));
 
             var rules = (List<FareRule>)Assert.IsType<ApiOkResponse>(await provider.GetFareRuleList(cached)).Result;
 
+            Assert.Contains("FareRules/EP\"", Handler.Requests[3].Body);
+            Assert.Contains("FareRules/NT\"", Handler.Requests[4].Body);
             Assert.Equal(("BOM", "DEL"), (Assert.Single(rules).Origin, rules[0].Destination));
         }
 
+        [Fact]
+        public async Task A_key_cached_without_the_class_reads_it_from_the_fare_type_shown()
+        {
+            var (provider, cached) = await SearchedOneWay();
+            WithClasses(cached, (string?)null);
+            Handler.Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, RuleAnswer("Cancellation: INR 3000"));
+
+            Assert.IsType<ApiOkResponse>(await provider.GetFareRuleList(cached));
+
+            Assert.Contains("\"path\":\"Web/DotREZ/Settings/FareRules/EP\"", Handler.Requests[3].Body);
+        }
+
+        [Fact]
+        public async Task A_bundle_label_without_a_class_sends_no_fare_rules_call()
+        {
+            var (provider, cached) = await SearchedOneWay();
+            WithClasses(cached, (string?)null);
+            Assert.All(cached.Flights[0], flight => flight.SegmentFareType = "Xtra Pack");
+            int searchCalls = Handler.Requests.Count;
+
+            var error = Assert.IsType<ApiErrorResponse>(await provider.GetFareRuleList(cached));
+
+            Assert.Equal(AirIndiaExpressProvider.FareRulesNotAvailableMessage, error.Error);
+            Assert.Equal(searchCalls, Handler.Requests.Count);
+        }
+
         [Theory]
+        [InlineData("E/P")]
+        [InlineData("../EP")]
+        [InlineData("EP?x=1")]
+        [InlineData("ABCDE")]
+        [InlineData(" ")]
+        public async Task An_unsafe_class_is_never_put_into_the_path(string productClass)
+        {
+            var (provider, cached) = await SearchedOneWay();
+            WithClasses(cached, productClass);
+            int searchCalls = Handler.Requests.Count;
+
+            Assert.IsType<ApiErrorResponse>(await provider.GetFareRuleList(cached));
+
+            Assert.Equal(searchCalls, Handler.Requests.Count);
+        }
+
+        [Theory]
+        [InlineData(HttpStatusCode.OK, "{\"data\":{\"name\":\"EP\",\"data\":\"\"}}")]
         [InlineData(HttpStatusCode.OK, "{\"data\":{}}")]
         [InlineData(HttpStatusCode.OK, "{\"data\":null}")]
         [InlineData(HttpStatusCode.OK, "not json")]
-        [InlineData(HttpStatusCode.NotFound, "{\"errors\":[{\"code\":\"nsk:FareRules:NotFound\"}]}")]
+        [InlineData(HttpStatusCode.NotFound, "{\"errors\":[{\"code\":\"nsk:Resource:NotFound\"}]}")]
         public async Task No_rule_text_is_reported_as_not_available(HttpStatusCode status, string body)
         {
             var (provider, cached) = await SearchedOneWay();
@@ -182,7 +276,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Handler.Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, OutboundQuote())
                 .Enqueue(HttpStatusCode.OK, ExtrasTestData.TripSell((ExtrasTestData.Adult1, "ADT")))
                 .Enqueue(HttpStatusCode.OK, BaggageAllowanceTestData.Allowances((ExtrasTestData.Adult1, new[] { BaggageAllowanceTestData.Row("J314", ExtrasTestData.Adult1, "STND", 15) })))
-                .Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, "{\"data\":\"Rule\"}");
+                .Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, RuleAnswer("Rule"));
 
             await provider.RePrice(cached);
             await provider.GetFareRuleList(cached);
