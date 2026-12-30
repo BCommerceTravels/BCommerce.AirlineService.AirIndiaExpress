@@ -1,8 +1,11 @@
+using BCommerce.AirlineService.AirIndiaExpress.Auth;
+using BCommerce.AirlineService.AirIndiaExpress.Common;
 using BCommerce.AirlineService.AirIndiaExpress.Mapping;
 using BCommerce.AirlineService.AirIndiaExpress.Models;
 using BCommerce.Shared;
 using BCommerce.Shared.Infra.Handler;
 using BCommerce.Shared.Models;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 
 namespace BCommerce.AirlineService.AirIndiaExpress.Providers
@@ -11,15 +14,23 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
     {
         internal const string BaggageNotAvailableMessage = "Extra baggage is not available for this flight. Please try again.";
         internal const string MealsNotAvailableMessage = "Meals are not available for this flight. Please try again.";
+        internal const string SpecialServicesNotAvailableMessage = "Special requests are not available for this flight. Please try again.";
         internal const string SeatsNotAvailableMessage = "Seat selection is not available for this flight. Please try again.";
         internal const string ExtrasItineraryMissingMessage = "Air India Express: the itinerary is missing.";
 
         private const string BaggageOperation = "baggage";
         private const string MealsOperation = "meals";
+        private const string SpecialServicesOperation = "special requests";
         private const string SeatMapOperation = "seat map";
 
         /// <summary>The journeys sold into a fresh session's booking in state, and what the extras are read against.</summary>
         private sealed record SoldBooking(DotRezSession Session, ExtrasContext Context);
+
+        /// <summary>Guards only the cache lookup of <see cref="ReadSsrsAsync"/> (an immutable lock object, no shared data).</summary>
+        private static readonly object SsrReadGate = new();
+
+        /// <summary>One SSR availability answer and what it was read against.</summary>
+        private sealed record SsrRead(NavitaireSsrAvailabilityData Data, ExtrasContext Context);
 
         /// <summary>
         /// Excess check-in baggage per journey (design doc §8): login → trip/sell → SSR availability. The API converts the
@@ -35,7 +46,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 return new ApiErrorResponse(BaggageNotAvailableMessage);
             }
 
-            var baggage = AirIndiaExpressExtrasMapper.Baggage(ssrs.Value.Data, ssrs.Value.Context);
+            var baggage = AirIndiaExpressExtrasMapper.Baggage(ssrs.Data, ssrs.Context);
             LogExtras(BaggageOperation, baggage.Rows.Count, baggage.LeftOut, results.FlightGuId, sessionId);
             return new ApiOkResponse(baggage.Rows);
         }
@@ -50,9 +61,27 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 return new ApiErrorResponse(MealsNotAvailableMessage);
             }
 
-            var meals = AirIndiaExpressExtrasMapper.Meals(ssrs.Value.Data, ssrs.Value.Context);
+            var meals = AirIndiaExpressExtrasMapper.Meals(ssrs.Data, ssrs.Context);
             LogExtras(MealsOperation, meals.Rows.Count, meals.LeftOut, results.FlightGuId, sessionId);
             return new ApiOkResponse(meals.Rows);
+        }
+
+        /// <summary>
+        /// Special requests (ssrType 0) per segment and per adult and child, each at that passenger's own price, from the same
+        /// SSR availability answer as baggage and meals (design doc §8). Rows: <see cref="AirIndiaExpressSpecialService"/>.
+        /// </summary>
+        public async Task<ApiResponseHandler> GetSpecialServiceDetails(SearchResult results)
+        {
+            string sessionId = LogSessionId();
+            var ssrs = await ReadSsrsAsync(results, SpecialServicesOperation, sessionId).ConfigureAwait(false);
+            if (ssrs == null)
+            {
+                return new ApiErrorResponse(SpecialServicesNotAvailableMessage);
+            }
+
+            var services = AirIndiaExpressExtrasMapper.SpecialServices(ssrs.Data, ssrs.Context);
+            LogExtras(SpecialServicesOperation, services.Rows.Count, services.LeftOut, results.FlightGuId, sessionId);
+            return new ApiOkResponse(services.Rows);
         }
 
         /// <summary>
@@ -97,21 +126,86 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             return new ApiOkResponse(new SeatAvailabilityResp { SegmentSeat = new List<SegmentSeats> { seats } });
         }
 
-        /// <summary>
-        /// AIX sells extras into the booking in state at booking time (design doc §8/§9), so nothing is sent here: the
-        /// itinerary comes back unchanged, as CoreFares answers a fare without a pre-book.
-        /// </summary>
-        public Task<ApiResponseHandler> BookSSR(FlightItinerary itinerary, SearchResult results) =>
-            Task.FromResult<ApiResponseHandler>(itinerary == null
-                ? new ApiErrorResponse(ExtrasItineraryMissingMessage)
-                : new ApiOkResponse(new BookingResponse { Status = BookingResponseStatus.Successful, ProdType = ProductType.Flight, FlightItinerary = itinerary }));
+        /// <summary>Builds the AIX booking in progress and sells the chosen SSRs and seats (design doc §9 "BookSSR and Pay Now").</summary>
+        public Task<ApiResponseHandler> BookSSR(FlightItinerary itinerary, SearchResult results) => BookSsrAsync(itinerary, results);
 
         /// <summary>An Air Arabia step; AIX prices baggage in <see cref="GetBaggageDetails"/>, so it answers nothing (as FlyDubai).</summary>
         public Task<ApiResponseHandler> GetBaggageFare(SearchResult result, string[] rph, List<string> paxBaggages, string stateCode, string taxRegNo, Dictionary<string, decimal> paxBagFares)
             => Task.FromResult<ApiResponseHandler>(new ApiOkResponse(Array.Empty<string>()));
 
-        /// <summary>The SSR availability of the sold booking, or null (logged) when any step fails.</summary>
-        private async Task<(NavitaireSsrAvailabilityData Data, ExtrasContext Context)?> ReadSsrsAsync(SearchResult? results, string operation, string sessionId)
+        /// <summary>
+        /// The SSR availability of the flight result, or null (logged) when any step fails. The passenger page asks baggage,
+        /// meals and special requests together, so one answer serves them all for <see cref="AirIndiaExpressConstants.SsrAvailabilityMemory"/>:
+        /// the first call reads AIX, the others wait for its answer. A failed read is not kept, so the next call tries again.
+        /// </summary>
+        private async Task<SsrRead?> ReadSsrsAsync(SearchResult? results, string operation, string sessionId)
+        {
+            string? cacheKey = SsrCacheKey(results);
+            if (cacheKey == null)
+            {
+                return await FetchSsrsAsync(results, operation, sessionId).ConfigureAwait(false);
+            }
+
+            Lazy<Task<SsrRead?>> pending;
+            // IMemoryCache.GetOrCreate is not atomic: the lock makes calls that arrive together share one read. Only the
+            // lookup runs inside it; the AIX calls run when the Lazy is awaited, outside the lock.
+            lock (SsrReadGate)
+            {
+                pending = _memoryCache.GetOrCreate(cacheKey, entry =>
+                {
+                    entry.AbsoluteExpirationRelativeToNow = AirIndiaExpressConstants.SsrAvailabilityMemory;
+                    return new Lazy<Task<SsrRead?>>(() => FetchSsrsAsync(results, operation, sessionId));
+                })!;
+            }
+
+            SsrRead? read;
+            try
+            {
+                read = await pending.Value.ConfigureAwait(false);
+            }
+            catch
+            {
+                ForgetSsrs(cacheKey, pending);
+                throw;
+            }
+
+            if (read == null)
+            {
+                ForgetSsrs(cacheKey, pending);
+            }
+
+            return read;
+        }
+
+        /// <summary>Drops a failed read, unless a newer one has replaced it meanwhile.</summary>
+        private void ForgetSsrs(string cacheKey, Lazy<Task<SsrRead?>> failed)
+        {
+            lock (SsrReadGate)
+            {
+                if (_memoryCache.TryGetValue(cacheKey, out Lazy<Task<SsrRead?>>? current) && ReferenceEquals(current, failed))
+                {
+                    _memoryCache.Remove(cacheKey);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The key of a result's SSR answer: the AIX account (hashed, no password), the result, its sell key and the seated
+        /// counts. Null when the result or account cannot be told apart (then nothing is cached).
+        /// </summary>
+        private string? SsrCacheKey(SearchResult? results)
+        {
+            var account = AirIndiaExpressAccountResolver.Resolve(providerSessionData).Account;
+            if (account == null || results?.Request == null || string.IsNullOrWhiteSpace(results.FlightGuId) || string.IsNullOrWhiteSpace(results.JourneySellKey))
+            {
+                return null;
+            }
+
+            return $"{AirIndiaExpressConstants.SsrAvailabilityKeyPrefix}{account.CacheScope}:{results.FlightGuId}:{results.Request.AdultCount}:{results.Request.ChildCount}:{results.JourneySellKey}";
+        }
+
+        /// <summary>Login → trip/sell → SSR availability; null (logged) when any step fails.</summary>
+        private async Task<SsrRead?> FetchSsrsAsync(SearchResult? results, string operation, string sessionId)
         {
             var sold = await SellForExtrasAsync(results, operation, sessionId).ConfigureAwait(false);
             if (sold == null)
@@ -122,7 +216,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             var session = sold.Session;
             var request = AirIndiaExpressTripSell.SsrAvailabilityRequest(sold.Context.Cached, sold.Context.PassengerKeys, sold.Context.Currency);
             var data = await session.Client.SsrAvailabilityAsync(session.Account.BaseUrl, session.Session, request, sessionId, CancellationToken.None).ConfigureAwait(false);
-            return data == null ? null : (data, sold.Context);
+            return data == null ? null : new SsrRead(data, sold.Context);
         }
 
         /// <summary>
@@ -167,7 +261,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 return null;
             }
 
-            return new SoldBooking(session, new ExtrasContext(results, key, passengerKeys, session.Settings.Currency));
+            return new SoldBooking(session, new ExtrasContext(results, key, passengerKeys, session.Settings.Currency, AirIndiaExpressTripSell.PassengerTypes(booking)));
         }
 
         /// <summary>A result with its search, a valid sell key and one non-empty flight group per journey.</summary>

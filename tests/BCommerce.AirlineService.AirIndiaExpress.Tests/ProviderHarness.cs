@@ -24,8 +24,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
 
         internal List<(string Bucket, string Path, string Content)> Archive { get; } = new();
 
-        internal AirIndiaExpressProvider Provider(Dictionary<string, string>? config = null, string? currency = "INR") =>
-            new(new FixedFactory(Handler), new MemoryCache(new MemoryCacheOptions()), NullLogger<AirIndiaExpressProvider>.Instance, RecordingDocumentService.Create(Archive))
+        /// <summary>A provider; pass <paramref name="cache"/> to share one process cache between providers, as the API's singleton does.</summary>
+        internal AirIndiaExpressProvider Provider(Dictionary<string, string>? config = null, string? currency = "INR", IMemoryCache? cache = null) =>
+            new(new FixedFactory(Handler), cache ?? new MemoryCache(new MemoryCacheOptions()), NullLogger<AirIndiaExpressProvider>.Instance, RecordingDocumentService.Create(Archive))
             {
                 providerSessionData = new ProviderSessionData
                 {

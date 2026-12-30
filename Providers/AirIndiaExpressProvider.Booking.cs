@@ -9,8 +9,9 @@ using Microsoft.Extensions.Logging;
 namespace BCommerce.AirlineService.AirIndiaExpress.Providers
 {
     /// <summary>
-    /// Booking (design doc §9): one fresh session sells the repriced journeys, adds the contact, passengers, infants and
-    /// chosen extras, checks AIX's balance against the confirmed total, pays it from the agency deposit and commits.
+    /// Booking (design doc §9 "BookSSR and Pay Now"): BookSSR sells the repriced journeys and adds the contact, passengers,
+    /// infants, passports and chosen extras into a booking in progress, and checks AIX's balance against the confirmed
+    /// total; Pay Now checks that booking again on the same token, pays it from the agency deposit and commits.
     /// Every answer before the commit proves nothing was booked (a plain refusal: the API refunds); a commit whose outcome
     /// is not proven throws <see cref="AirIndiaExpressBookingOutcomeUnknownException"/> (the API keeps the money held).
     /// No step is ever cancelled by the client: CancellationToken.None, each step with its own deadline.
@@ -24,8 +25,14 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
         internal const string PaymentRefusedMessage = "Air India Express did not accept the payment from the agency account. Please check the account with Air India Express.";
         internal const string CommitRefusedMessage = "Air India Express did not confirm the booking. Nothing was booked.";
         internal const string ExtrasNotCheckedMessage = "The chosen extras could not be checked with Air India Express. Please try again.";
+        internal const string BookingSessionExpiredMessage =
+            "Your Air India Express booking session has expired. Please go back to the passenger page and continue again.";
 
         private const string BookingOperation = "booking";
+        private const string BookSsrOperation = "BookSSR";
+
+        /// <summary>The flight session's AIX token Pay Now continues on (<see cref="UseFlightSession"/>); null until it is given.</summary>
+        private string? _flightSessionToken;
 
         /// <summary>dotREZ booking status of a confirmed booking.</summary>
         private const int ConfirmedStatus = 2;
@@ -45,49 +52,147 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
             internal string BaseUrl => Session.Account.BaseUrl;
         }
 
-        public async Task<ApiResponseHandler> Booking(FlightItinerary itinerary, string TransactionIdentifier, SessionData sessionData)
+        /// <summary>
+        /// The passenger page's Continue (design doc §9 "BookSSR and Pay Now"): steps 1–7 in BookSSR's own fresh login (booking
+        /// never reuses the search's token, whose draft may hold passengers an earlier sale added): sale, contacts, passengers,
+        /// infants, passports, every SSR in one call, the seats and the balance check. Nothing is paid. On success that login's
+        /// token and the extras total go into <paramref name="results"/>, which the Airline API stores for Pay Now; the
+        /// itinerary is answered unchanged.
+        /// </summary>
+        private async Task<ApiResponseHandler> BookSsrAsync(FlightItinerary? itinerary, SearchResult? results)
         {
             string sessionId = LogSessionId();
-            if (itinerary?.IsHold == true)
+            if (itinerary == null || results == null)
             {
-                return NotBooked(HoldNotAvailableMessage, "a hold was asked", sessionId);
+                return NotBooked(ExtrasItineraryMissingMessage, "BookSSR without an itinerary", sessionId);
             }
 
-            string? accountNumber = null;
-            providerSessionData?.SuppConfigList?.TryGetValue(AirIndiaExpressConstants.AccountNumberConfigKey, out accountNumber);
-            var plan = AirIndiaExpressBookingPlanner.Plan(itinerary, TransactionIdentifier, accountNumber, out var problem);
+            var plan = PlanFor(itinerary, results.TransactionIdentifier, sessionId, out var refusal);
             if (plan == null)
             {
-                return NotBooked(problem, "the itinerary was not booked", sessionId);
+                return refusal!;
             }
 
-            var session = await OpenSessionAsync(BookingOperation, sessionId, CancellationToken.None).ConfigureAwait(false);
-            if (session == null)
+            var session = await OpenSessionAsync(BookSsrOperation, sessionId, CancellationToken.None).ConfigureAwait(false);
+            var sessionRefusal = SessionRefusal(session, plan, sessionId);
+            if (sessionRefusal != null)
             {
-                return NotBooked(BookingNotSentMessage, "no session", sessionId);
+                return sessionRefusal;
             }
 
-            if (plan.Key.Currency != null && !string.Equals(plan.Key.Currency, session.Settings.Currency, StringComparison.OrdinalIgnoreCase))
-            {
-                return NotBooked(PriceChangedMessage, "the supplier currency changed since reprice", sessionId);
-            }
-
-            var run = new BookingRun(session, plan, itinerary!, sessionId);
+            var run = new BookingRun(session!, plan, itinerary, sessionId);
             var prepared = await PrepareAsync(run).ConfigureAwait(false);
             if (prepared.Problem != null)
             {
-                return NotBooked(prepared.Problem, "a step before payment was refused", sessionId);
+                return NotBooked(prepared.Problem, "a BookSSR step was refused", sessionId);
             }
 
-            var payment = await session.Client.AddPaymentAsync(run.BaseUrl, session.Session,
-                AirIndiaExpressBookingRequests.Payment(prepared.BalanceDue, plan.AccountNumber, session.Settings.Currency), sessionId).ConfigureAwait(false);
+            results.JSessionId = session!.Session.Token;
+            results.TransactionIdentifier = plan.Key.WithExtras(run.ExtrasTotal).Format();
+            _logger.LogInformation("AIX BookSSR done: booking in progress ready for payment. BalanceDue={BalanceDue} Extras={Extras} Currency={Currency} SessionId={SessionId}",
+                prepared.BalanceDue, run.ExtrasTotal, session.Settings.Currency, sessionId);
+            return new ApiOkResponse(new BookingResponse { Status = BookingResponseStatus.Successful, ProdType = ProductType.Flight, FlightItinerary = itinerary });
+        }
+
+        /// <summary>
+        /// Pay Now gets the flight session's stored result from the Airline API before <see cref="Booking"/>: its AIX token
+        /// holds the booking in progress BookSSR built. Never sent to a client or logged.
+        /// </summary>
+        public void UseFlightSession(SearchResult? result) => _flightSessionToken = result?.JSessionId;
+
+        /// <summary>
+        /// Pay Now (design doc §9 "BookSSR and Pay Now"): on the token BookSSR left, the booking in progress must still be
+        /// uncommitted and owe exactly the repriced total plus the extras BookSSR sold; then payment, commit and the read
+        /// after commit. No fallback: without that booking in progress nothing is sent and nothing is paid.
+        /// </summary>
+        public async Task<ApiResponseHandler> Booking(FlightItinerary itinerary, string TransactionIdentifier, SessionData sessionData)
+        {
+            string sessionId = LogSessionId();
+            var plan = PlanFor(itinerary, TransactionIdentifier, sessionId, out var refusal);
+            if (plan == null)
+            {
+                return refusal!;
+            }
+
+            if (plan.Key.Extras is not { } extras || string.IsNullOrWhiteSpace(_flightSessionToken))
+            {
+                return NotBooked(BookingSessionExpiredMessage, "no booking in progress from BookSSR", sessionId);
+            }
+
+            var session = await OpenSessionAsync(BookingOperation, sessionId, CancellationToken.None, _flightSessionToken).ConfigureAwait(false);
+            var sessionRefusal = SessionRefusal(session, plan, sessionId);
+            if (sessionRefusal != null)
+            {
+                return sessionRefusal;
+            }
+
+            var run = new BookingRun(session!, plan, itinerary, sessionId);
+            var balance = await ReadyToPayAsync(run, plan.Key.Total!.Value + extras).ConfigureAwait(false);
+            if (balance == null)
+            {
+                return NotBooked(BookingSessionExpiredMessage, "the booking in progress is gone or different", sessionId);
+            }
+
+            var payment = await session!.Client.AddPaymentAsync(run.BaseUrl, session.Session,
+                AirIndiaExpressBookingRequests.Payment(balance.Value, plan.AccountNumber, session.Settings.Currency), sessionId).ConfigureAwait(false);
             if (!payment.Succeeded)
             {
                 // The payment is taken by the commit (spec §5), so an unanswered payment step still booked and paid nothing.
                 return NotBooked(PaymentRefusedMessage, $"payment step {payment.StatusCode} {payment.ErrorCode}", sessionId);
             }
 
-            return await CommitAsync(run, prepared.BalanceDue).ConfigureAwait(false);
+            return await CommitAsync(run, balance.Value).ConfigureAwait(false);
+        }
+
+        /// <summary>Step 1 for BookSSR and Pay Now: not a hold, a confirmed fare, an account number and bookable passengers.</summary>
+        private BookingPlan? PlanFor(FlightItinerary? itinerary, string? transactionIdentifier, string sessionId, out ApiErrorResponse? refusal)
+        {
+            refusal = null;
+            if (itinerary?.IsHold == true)
+            {
+                refusal = NotBooked(HoldNotAvailableMessage, "a hold was asked", sessionId);
+                return null;
+            }
+
+            string? accountNumber = null;
+            providerSessionData?.SuppConfigList?.TryGetValue(AirIndiaExpressConstants.AccountNumberConfigKey, out accountNumber);
+            var plan = AirIndiaExpressBookingPlanner.Plan(itinerary, transactionIdentifier, accountNumber, out var problem);
+            if (plan == null)
+            {
+                refusal = NotBooked(problem, "the itinerary was not booked", sessionId);
+            }
+
+            return plan;
+        }
+
+        /// <summary>A refusal when no session could be opened or the supplier currency changed since reprice; else null.</summary>
+        private ApiErrorResponse? SessionRefusal(DotRezSession? session, BookingPlan plan, string sessionId)
+        {
+            if (session == null)
+            {
+                return NotBooked(BookingNotSentMessage, "no session", sessionId);
+            }
+
+            return plan.Key.Currency != null && !string.Equals(plan.Key.Currency, session.Settings.Currency, StringComparison.OrdinalIgnoreCase)
+                ? NotBooked(PriceChangedMessage, "the supplier currency changed since reprice", sessionId)
+                : null;
+        }
+
+        /// <summary>
+        /// The balance Pay Now pays: the booking in progress is readable on the token, not yet committed, and owes
+        /// <paramref name="expected"/> (tolerance 0.01). Null otherwise (logged): expired, cleared by a later step, or changed.
+        /// </summary>
+        private async Task<decimal?> ReadyToPayAsync(BookingRun run, decimal expected)
+        {
+            var state = await run.Session.Client.GetBookingAsync(run.BaseUrl, run.Session.Session, AirIndiaExpressClient.BookingInStateOperation, run.SessionId).ConfigureAwait(false);
+            if (state?.Breakdown?.BalanceDue is { } balance && string.IsNullOrWhiteSpace(state.RecordLocator) && Math.Abs(balance - expected) <= PriceTolerance)
+            {
+                return balance;
+            }
+
+            _logger.LogWarning("AIX Pay Now: the booking in progress is not the one BookSSR confirmed. Read={Read} Committed={Committed} BalanceDue={BalanceDue} Expected={Expected} SessionId={SessionId}",
+                state != null, !string.IsNullOrWhiteSpace(state?.RecordLocator), state?.Breakdown?.BalanceDue, expected, run.SessionId);
+            return null;
         }
 
         /// <summary>Steps 2–7: sale (with any bundles), contacts, passengers, infants, passports (international), extras, then the balance check. Nothing is paid.</summary>
@@ -214,7 +319,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
 
         private async Task<string?> SellSsrsAsync(BookingRun run)
         {
-            if (!run.Plan.Seated.Any(p => p.Extras.BagPerJourney.Concat(p.Extras.MealPerSegment).Any(code => code != null)))
+            if (!run.Plan.Seated.Any(p => p.Extras.AnySsr))
             {
                 return null;
             }
@@ -233,18 +338,21 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Providers
                 return problem;
             }
 
-            var sell = new NavitaireSellSsrRequest { CurrencyCode = run.Session.Settings.Currency };
-            foreach (var sale in sales)
+            // One call for every passenger's SSRs on every journey, segment and leg: each key names its passenger and flight.
+            var sell = new NavitaireSellSsrsRequest
             {
-                var step = await client.SellSsrAsync(run.BaseUrl, run.Session.Session, sale.SsrKey, sell, run.SessionId).ConfigureAwait(false);
-                if (!step.Succeeded)
-                {
-                    return AirIndiaExpressBookingExtras.ExtraNotOnSale;
-                }
-
-                run.ExtrasTotal += sale.Price;
+                Keys = sales.Select(sale => new NavitaireSsrSaleKey { SsrKey = sale.SsrKey }).ToList(),
+                CurrencyCode = run.Session.Settings.Currency
+            };
+            var step = await client.SellSsrsAsync(run.BaseUrl, run.Session.Session, sell, run.SessionId).ConfigureAwait(false);
+            if (!step.Succeeded)
+            {
+                _logger.LogWarning("AIX SSR sale refused. Ssrs={Count} Status={Status} Code={Code} SessionId={SessionId}",
+                    sales.Count, step.StatusCode, step.ErrorCode, run.SessionId);
+                return AirIndiaExpressBookingExtras.ExtraNotOnSale;
             }
 
+            run.ExtrasTotal += sales.Sum(sale => sale.Price);
             return null;
         }
 

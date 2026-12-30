@@ -87,8 +87,11 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Models
 
     internal sealed class NavitaireSsrAvailabilityData
     {
-        /// <summary>SSRs priced per journey (excess baggage).</summary>
+        /// <summary>SSRs priced per journey (baggage: ssrType 3).</summary>
         public List<NavitaireJourneySsrs?>? JourneySsrs { get; init; }
+
+        /// <summary>SSRs per segment (special requests: ssrType 0).</summary>
+        public List<NavitaireSegmentSsrs?>? SegmentSsrs { get; init; }
 
         /// <summary>SSRs priced per leg (meals).</summary>
         public List<NavitaireLegSsrs?>? LegSsrs { get; init; }
@@ -97,6 +100,16 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Models
     internal sealed class NavitaireJourneySsrs
     {
         public string? JourneyKey { get; init; }
+        public List<NavitaireSsrOffer?>? Ssrs { get; init; }
+    }
+
+    internal sealed class NavitaireSegmentSsrs
+    {
+        public string? SegmentKey { get; init; }
+
+        /// <summary>The segment's flight (identifier) and stations, as a leg's details.</summary>
+        public NavitaireLegDetails? SegmentDetails { get; init; }
+
         public List<NavitaireSsrOffer?>? Ssrs { get; init; }
     }
 
@@ -121,7 +134,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Models
         /// <summary>Per passenger key: that passenger's price (with GST) and SSR key.</summary>
         public Dictionary<string, NavitaireSsrPassengerPrice?>? PassengersAvailability { get; init; }
 
-        /// <summary>0 standard, 2 meal.</summary>
+        /// <summary>dotREZ SsrType: 0 standard (special requests), 2 meal, 3 baggage.</summary>
         public int SsrType { get; init; }
 
         public string? Name { get; init; }

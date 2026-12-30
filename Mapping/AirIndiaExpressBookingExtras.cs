@@ -19,8 +19,13 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
         internal const string ExtraNotOnSale = "A chosen extra is no longer available on this flight. Please choose the extras again.";
         internal const string SeatNotOnSale = "A chosen seat is no longer available. Please choose the seats again.";
         internal const string ExitRowRefused = "Exit-row seats cannot be given to a child or to an adult travelling with an infant.";
+        internal const string PaidSpecialRequestRefused =
+            "This special request has a charge at Air India Express and cannot be booked online yet. Please remove it or contact support.";
 
-        /// <summary>The bags and meals to sell, in passenger order; null (with the reason) when one is not on sale.</summary>
+        /// <summary>
+        /// Every SSR to sell, in passenger order: the bag per journey (type 3), the meal per leg (type 2) and the special
+        /// requests per segment (type 0); null (with the reason) when one is not on sale for that passenger.
+        /// </summary>
         internal static List<SsrSale>? Ssrs(NavitaireSsrAvailabilityData? data, BookingPlan plan, IReadOnlyList<string> seatedKeys, out string problem)
         {
             var sales = new List<SsrSale>();
@@ -33,7 +38,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                 {
                     string? bag = extras.BagPerJourney[j];
                     var journey = data?.JourneySsrs?.FirstOrDefault(x => string.Equals(x?.JourneyKey, plan.Key.Journeys[j].JourneyKey, StringComparison.Ordinal));
-                    if (bag != null && !TryAdd(sales, journey?.Ssrs, bag, passengerKey, o => o.SsrCode!.StartsWith(AirIndiaExpressExtrasMapper.BaggageCodePrefix, StringComparison.Ordinal), paid: true))
+                    if (bag != null && !TryAdd(sales, journey?.Ssrs, bag, passengerKey, AirIndiaExpressExtrasMapper.IsBaggage, paid: true))
                     {
                         problem = ExtraNotOnSale;
                         return null;
@@ -50,10 +55,50 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                         return null;
                     }
                 }
+
+                problem = AddSpecials(sales, data, segments, extras.SpecialPerSegment, passengerKey);
+                if (problem.Length > 0)
+                {
+                    return null;
+                }
             }
 
             problem = string.Empty;
             return sales;
+        }
+
+        /// <summary>
+        /// Each segment's special requests, matched to the segment's own SSRs (<c>segmentSsrs</c>, type 0). Only a free one is
+        /// sold: the Airline API does not price special requests yet, so a paid one would be paid to AIX from the agency deposit
+        /// without being charged to the agent (design doc §9). Empty when all are added, else the reason.
+        /// </summary>
+        private static string AddSpecials(List<SsrSale> sales, NavitaireSsrAvailabilityData? data, IReadOnlyList<FlightInfo> segments,
+            IReadOnlyList<IReadOnlyList<string>> specialPerSegment, string passengerKey)
+        {
+            for (int s = 0; s < specialPerSegment.Count; s++)
+            {
+                if (specialPerSegment[s].Count == 0)
+                {
+                    continue;
+                }
+
+                var segment = data?.SegmentSsrs?.FirstOrDefault(x => x != null && AirIndiaExpressExtrasMapper.SameFlight(segments[s], x.SegmentDetails));
+                foreach (var code in specialPerSegment[s])
+                {
+                    if (!TryAdd(sales, segment?.Ssrs, code, passengerKey, o => o.SsrType == AirIndiaExpressExtrasMapper.SpecialSsrType, paid: false))
+                    {
+                        return ExtraNotOnSale;
+                    }
+
+                    if (sales[^1].Price > 0)
+                    {
+                        sales.RemoveAt(sales.Count - 1);
+                        return PaidSpecialRequestRefused;
+                    }
+                }
+            }
+
+            return string.Empty;
         }
 
         private static bool TryAdd(List<SsrSale> sales, List<NavitaireSsrOffer?>? offers, string code, string passengerKey, Func<NavitaireSsrOffer, bool> kind, bool paid)

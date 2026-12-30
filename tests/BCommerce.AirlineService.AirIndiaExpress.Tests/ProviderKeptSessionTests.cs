@@ -40,7 +40,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             new[] { QuoteSegment("314", "DEL", "BOM", OutboundDeparture, 130, Fare("EP", "Z", PaxFare("ADT", 1, 4426, 343, 226))) }, 4995);
 
         private static string OneWaySsrs() => SsrAvailability(
-            new[] { JourneySsrs("J314", Offer("PBAB", 0, "+ 5 kg Check-in Baggage", null, (Adult1, 2000m))) },
+            new[] { JourneySsrs("J314", Offer("PBAB", 3, "+ 5 kg Check-in Baggage", null, (Adult1, 2000m))) },
             new[] { LegSsrs("314", "DEL", "BOM", Offer("SICB", 2, "Sandwich + Coffee", 1500, (Adult1, 350m))) });
 
         private List<string> PathsAfterSearch() => Handler.Requests.Skip(SearchRequests).Select(r => $"{r.Method} {new Uri(r.Uri).AbsolutePath}").ToList();
@@ -114,17 +114,33 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Equal("15 Kg", repriced.BaggageIncludedInFare);
         }
 
-        [Fact]
-        public async Task A_draft_with_nothing_to_clear_404_counts_as_cleared()
+        /// <summary>A draft with nothing to clear: 404, or 400 NoBookingInState as AIX staging answers (2026-12-29, session 960bc394).</summary>
+        [Theory]
+        [InlineData(HttpStatusCode.NotFound)]
+        [InlineData(HttpStatusCode.BadRequest)]
+        public async Task A_draft_with_nothing_to_clear_counts_as_cleared(HttpStatusCode status)
         {
             var (provider, cached) = await _harness.SearchedOneWay(keepToken: true);
-            Handler.Enqueue(HttpStatusCode.NotFound, "{\"errors\":[{\"code\":\"nsk:Booking:NoBookingInState\"}]}").Enqueue(HttpStatusCode.OK, OutboundQuote());
+            Handler.Enqueue(status, "{\"errors\":[{\"code\":\"nsk:Booking:NoBookingInState\"}],\"data\":null}").Enqueue(HttpStatusCode.OK, OutboundQuote());
 
             var repriced = Repriced(await provider.RePrice(cached));
 
             Assert.Equal(Clear, PathsAfterSearch()[0]);
             Assert.DoesNotContain(Token_, PathsAfterSearch());
             Assert.Equal(Token, repriced.JSessionId);
+        }
+
+        [Fact]
+        public async Task A_clear_refused_for_another_reason_logs_in_again()
+        {
+            var (provider, cached) = await _harness.SearchedOneWay(keepToken: true);
+            Handler.Enqueue(HttpStatusCode.BadRequest, "{\"errors\":[{\"code\":\"nsk:Booking:JourneyLocked\"}],\"data\":null}")
+                .Enqueue(HttpStatusCode.Created, NewLoginOk).Enqueue(HttpStatusCode.OK, OutboundQuote());
+
+            var repriced = Repriced(await provider.RePrice(cached));
+
+            Assert.Contains(Token_, PathsAfterSearch());
+            Assert.NotEqual(Token, repriced.JSessionId);
         }
 
         [Fact]

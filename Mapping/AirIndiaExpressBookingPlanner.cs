@@ -4,10 +4,18 @@ using BCommerce.Shared.Models;
 
 namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
 {
-    /// <summary>What one seated passenger chose: a bag per journey, a meal and a seat per segment (null = nothing).</summary>
-    internal sealed record ChosenExtras(IReadOnlyList<string?> BagPerJourney, IReadOnlyList<string?> MealPerSegment, IReadOnlyList<string?> SeatPerSegment)
+    /// <summary>
+    /// What one seated passenger chose: a bag per journey, a meal and a seat per segment (null = nothing), and the special
+    /// requests (dotREZ type 0) per segment (empty = none).
+    /// </summary>
+    internal sealed record ChosenExtras(IReadOnlyList<string?> BagPerJourney, IReadOnlyList<string?> MealPerSegment, IReadOnlyList<string?> SeatPerSegment,
+        IReadOnlyList<IReadOnlyList<string>> SpecialPerSegment)
     {
-        internal bool Any => BagPerJourney.Concat(MealPerSegment).Concat(SeatPerSegment).Any(code => code != null);
+        /// <summary>A bag, meal or seat was chosen (what an infant may never have).</summary>
+        internal bool AnyBagMealOrSeat => BagPerJourney.Concat(MealPerSegment).Concat(SeatPerSegment).Any(code => code != null);
+
+        /// <summary>Anything to sell as an SSR: a bag, a meal or a special request.</summary>
+        internal bool AnySsr => BagPerJourney.Concat(MealPerSegment).Any(code => code != null) || SpecialPerSegment.Any(codes => codes.Count > 0);
     }
 
     /// <summary>A seated passenger (adult or child) and the extras to sell for them.</summary>
@@ -44,6 +52,12 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
         private const char SegmentOpen = '(';
         private const char SegmentClose = ')';
         private const string NoSeat = "NoSeat";
+
+        /// <summary>
+        /// <c>SSRInfo.SSRType</c> of a special request, as the passenger page's Special Request dropdown sends it (the same
+        /// field TripServices uses). Other SSR types (meal preference, OSI remarks) are not sold to AIX.
+        /// </summary>
+        internal const string SpecialRequestSsrType = "Disability";
 
         /// <summary>The plan, or null with the reason (shown to the agent) when the booking must not be sent.</summary>
         internal static BookingPlan? Plan(FlightItinerary? itinerary, string? transactionIdentifier, string? accountNumber, out string problem)
@@ -113,7 +127,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                 seated.Add(new SeatedPassenger(passenger, type, extras));
             }
 
-            if (infants.Any(i => Extras(i, journeys, out _)?.Any != false))
+            // An infant's special requests are not sold (AIX sells SSRs to seated passengers only); bags, meals and seats refuse.
+            if (infants.Any(i => Extras(i, journeys, out _)?.AnyBagMealOrSeat != false))
             {
                 problem = "Extras cannot be added for an infant.";
                 return null;
@@ -228,6 +243,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             var bags = Bags(Tokens(string.IsNullOrWhiteSpace(passenger.BaggageCode) ? passenger.BaggageType : passenger.BaggageCode), journeys);
             var meals = Meals(Tokens(passenger.MealType), journeys);
             var seats = Seats(passenger, journeys);
+            var specials = Specials(passenger, journeys.SelectMany(j => j).ToList());
             problem = string.Empty;
             if (bags == null)
             {
@@ -241,9 +257,49 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             {
                 problem = "The chosen seats cannot be read. Please choose them again.";
             }
+            else if (specials == null)
+            {
+                problem = "The chosen special requests cannot be read. Please choose them again.";
+            }
 
-            return problem.Length == 0 ? new ChosenExtras(bags!, meals!, seats!) : null;
+            return problem.Length == 0 ? new ChosenExtras(bags!, meals!, seats!, specials!) : null;
         }
+
+        /// <summary>
+        /// The special requests per segment from <c>SSRInfos</c> of type <see cref="SpecialRequestSsrType"/>: <c>Code</c> is the
+        /// AIX SSR code; the segments are the "ORIGIN-DESTINATION" values in <c>SuppInfo[].Keys</c> (as seats name theirs),
+        /// none for every segment. Null when a named segment is not in the trip.
+        /// </summary>
+        private static List<IReadOnlyList<string>>? Specials(FlightPassenger passenger, IReadOnlyList<FlightInfo> segments)
+        {
+            var perSegment = segments.Select(_ => new List<string>()).ToList();
+            foreach (var info in passenger.SSRInfos ?? Enumerable.Empty<SSRInfo>())
+            {
+                string code = info?.Code?.Trim().ToUpperInvariant() ?? string.Empty;
+                if (code.Length == 0 || !string.Equals(info!.SSRType?.Trim(), SpecialRequestSsrType, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var named = (info.SuppInfo ?? new List<SSRResp>()).SelectMany(s => s?.Keys ?? Array.Empty<string>())
+                    .Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.Trim()).ToList();
+                var indexes = named.Count == 0
+                    ? Enumerable.Range(0, segments.Count).ToList()
+                    : named.Select(route => SegmentIndex(segments, route)).ToList();
+                if (indexes.Any(i => i < 0))
+                {
+                    return null;
+                }
+
+                indexes.Where(i => !perSegment[i].Contains(code)).ToList().ForEach(i => perSegment[i].Add(code));
+            }
+
+            return perSegment.Select(codes => (IReadOnlyList<string>)codes).ToList();
+        }
+
+        /// <summary>The index of the segment named "ORIGIN-DESTINATION", or -1.</summary>
+        private static int SegmentIndex(IReadOnlyList<FlightInfo> segments, string route) =>
+            segments.ToList().FindIndex(s => string.Equals($"{s.Origin?.AirportCode}-{s.Destination?.AirportCode}", route, StringComparison.OrdinalIgnoreCase));
 
         /// <summary>
         /// <c>BaggageCode</c> is one code per segment (the UI repeats a journey's bag on each of its segments) or one per
@@ -317,7 +373,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             {
                 int index = string.IsNullOrWhiteSpace(segment)
                     ? (segments.Count == 1 ? 0 : -1)
-                    : segments.FindIndex(s => string.Equals($"{s.Origin?.AirportCode}-{s.Destination?.AirportCode}", segment.Trim(), StringComparison.OrdinalIgnoreCase));
+                    : SegmentIndex(segments, segment.Trim());
                 if (index < 0 || seats[index] != null)
                 {
                     return null;

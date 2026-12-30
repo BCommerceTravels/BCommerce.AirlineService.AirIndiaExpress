@@ -29,11 +29,25 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             [AirIndiaExpressConstants.AccountNumberConfigKey] = AccountNumber
         }, currency);
 
-        private static Task<ApiResponseHandler> Book(AirIndiaExpressProvider provider, FlightItinerary itinerary, string? key = null) =>
-            provider.Booking(itinerary, key ?? Key(), null!);
+        /// <summary>
+        /// What the Airline API does: BookSSR on the session result (passenger page Continue), then Pay Now with the result it
+        /// stored (token handed over by <see cref="AirIndiaExpressProvider.UseFlightSession"/>).
+        /// </summary>
+        private static async Task<ApiResponseHandler> Book(AirIndiaExpressProvider provider, FlightItinerary itinerary, string? key = null)
+        {
+            var result = new SearchResult { TransactionIdentifier = key ?? Key() };
+            var prepared = await provider.BookSSR(itinerary, result);
+            if (prepared is not ApiOkResponse)
+            {
+                return prepared;
+            }
+
+            provider.UseFlightSession(result);
+            return await provider.Booking(itinerary, result.TransactionIdentifier, null!);
+        }
 
         private static string OneWaySsrs(int? mealsLeft = 1500) => SsrAvailability(
-            new[] { JourneySsrs("J314", Offer("PBAB", 0, "+ 5 kg Check-in Baggage", null, (Adult1, BagPrice))) },
+            new[] { JourneySsrs("J314", Offer("PBAB", 3, "+ 5 kg Check-in Baggage", null, (Adult1, BagPrice))) },
             new[] { LegSsrs("314", "DEL", "BOM", Offer("SICB", 2, "Sandwich + Coffee", mealsLeft, (Adult1, MealPrice))) });
 
         private static string OneWaySeatMap(params string[] passengers) => SeatMap(SeatMapEntry("DEL", "BOM",
@@ -53,8 +67,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         private FakeHttpHandler Sold(params (string Key, string Type)[] passengers) =>
             Handler.Enqueue(HttpStatusCode.OK, ProviderHarness.LoginOk).Enqueue(HttpStatusCode.OK, TripSell(passengers.Length == 0 ? new[] { (Adult1, "ADT") } : passengers));
 
+        /// <summary>BookSSR's balance check, Pay Now's check of the same booking in progress, then the payment.</summary>
         private FakeHttpHandler Paid(decimal balance) =>
-            Handler.Enqueue(HttpStatusCode.OK, Booking(balance)).Enqueue(HttpStatusCode.OK, Done);
+            Handler.Enqueue(HttpStatusCode.OK, Booking(balance)).Enqueue(HttpStatusCode.OK, Booking(balance)).Enqueue(HttpStatusCode.OK, Done);
 
         private FakeHttpHandler Confirmed(decimal balance) =>
             Paid(balance).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Booking(0, status: 2, recordLocator: Pnr));
@@ -66,7 +81,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         {
             var itinerary = OneWay(AdultWithExtras());
             Sold().Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done)
-                .Enqueue(HttpStatusCode.OK, OneWaySsrs()).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done)
+                .Enqueue(HttpStatusCode.OK, OneWaySsrs()).Enqueue(HttpStatusCode.OK, Done)
                 .Enqueue(HttpStatusCode.OK, OneWaySeatMap()).Enqueue(HttpStatusCode.OK, Done);
             Confirmed(ConfirmedFare + BagPrice + MealPrice + SeatPrice);
 
@@ -79,10 +94,10 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
                 "POST /api/nsk/v1/booking/contacts",
                 $"PUT /api/nsk/v3/booking/passengers/{Adult1}",
                 "POST /api/nsk/v2/booking/ssrs/availability",
-                $"POST /api/nsk/v2/booking/ssrs/K-PBAB-{Adult1}",
-                $"POST /api/nsk/v2/booking/ssrs/K-SICB-{Adult1}",
+                "POST /api/nsk/v3/booking/ssrs",
                 "GET /api/nsk/v3/booking/seatmaps/journey/J314",
                 $"POST /api/nsk/v2/booking/passengers/{Adult1}/seats/U-1A",
+                "GET /api/nsk/v1/booking",
                 "GET /api/nsk/v1/booking",
                 "POST /api/nsk/v4/booking/payments",
                 "POST /api/nsk/v3/booking",
@@ -90,9 +105,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             }, Paths());
             Assert.All(Handler.Requests.Skip(1), r => Assert.Equal(ProviderHarness.Token, r.Authorization));
             Assert.Contains("\"inventoryControl\":\"HoldSpace\"", Handler.Requests[1].Body);
-            Assert.Contains("\"count\":1", Handler.Requests[5].Body);
+            Assert.Contains($"\"keys\":[{{\"ssrKey\":\"K-PBAB-{Adult1}\",\"count\":1}},{{\"ssrKey\":\"K-SICB-{Adult1}\",\"count\":1}}]", Handler.Requests[5].Body);
             Assert.Contains("\"currencyCode\":\"INR\"", Handler.Requests[5].Body);
-            Assert.Contains("\"journeyKey\":\"J314\"", Handler.Requests[8].Body);
+            Assert.Contains("\"journeyKey\":\"J314\"", Handler.Requests[7].Body);
             var payment = Handler.Requests[10].Body;
             Assert.Contains("\"amount\":7746", payment);
             Assert.Contains("\"ACCTNO\":\"AIXAGENT01\"", payment);
@@ -111,7 +126,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             itinerary.GstNumber = "27AAPFU0939F1ZV";
             itinerary.GstCompanyName = "Verma Traders";
             Sold().Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done)
-                .Enqueue(HttpStatusCode.OK, OneWaySsrs()).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done)
+                .Enqueue(HttpStatusCode.OK, OneWaySsrs()).Enqueue(HttpStatusCode.OK, Done)
                 .Enqueue(HttpStatusCode.OK, OneWaySeatMap()).Enqueue(HttpStatusCode.OK, Done);
             Confirmed(ConfirmedFare + BagPrice + MealPrice + SeatPrice);
 
@@ -134,9 +149,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
 
             Assert.IsType<ApiOkResponse>(await Book(Provider(), OneWay()));
 
-            Assert.Equal(8, Handler.Requests.Count);
+            Assert.Equal(9, Handler.Requests.Count);
             Assert.Equal("PUT", Handler.Requests[3].Method);
-            Assert.Contains("\"amount\":4995", Handler.Requests[5].Body);
+            Assert.Contains("\"amount\":4995", Handler.Requests[6].Body);
         }
 
         [Fact]
@@ -237,10 +252,10 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         public async Task A_refused_payment_is_not_committed()
         {
             Sold().Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Booking(ConfirmedFare))
-                .Enqueue(HttpStatusCode.BadRequest, Refusal("nsk:Payment:AgencyAccountNotFound"));
+                .Enqueue(HttpStatusCode.OK, Booking(ConfirmedFare)).Enqueue(HttpStatusCode.BadRequest, Refusal("nsk:Payment:AgencyAccountNotFound"));
 
             Assert.Equal(AirIndiaExpressProvider.PaymentRefusedMessage, Assert.IsType<ApiErrorResponse>(await Book(Provider(), OneWay())).Error);
-            Assert.Equal(6, Handler.Requests.Count);
+            Assert.Equal(7, Handler.Requests.Count);
         }
 
         [Fact]
@@ -252,7 +267,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             var error = Assert.IsType<ApiErrorResponse>(await Book(Provider(), OneWay()));
 
             Assert.Equal(AirIndiaExpressProvider.CommitRefusedMessage, error.Error);
-            Assert.Equal(7, Handler.Requests.Count);
+            Assert.Equal(8, Handler.Requests.Count);
             foreach (var transport in new[] { "timeout", "an error occurred", "exception", "connection", "internal server error" })
             {
                 Assert.DoesNotContain(transport, error.Error, StringComparison.OrdinalIgnoreCase);
@@ -271,7 +286,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             var unknown = await Assert.ThrowsAsync<AirIndiaExpressBookingOutcomeUnknownException>(() => Book(Provider(), OneWay()));
 
             Assert.Null(unknown.RecordLocator);
-            Assert.Equal(7, Handler.Requests.Count);
+            Assert.Equal(8, Handler.Requests.Count);
         }
 
         [Fact]
@@ -292,7 +307,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             var unknown = await Assert.ThrowsAsync<AirIndiaExpressBookingOutcomeUnknownException>(() => Book(Provider(), OneWay()));
 
             Assert.Null(unknown.RecordLocator);
-            Assert.Equal(8, Handler.Requests.Count);
+            Assert.Equal(9, Handler.Requests.Count);
         }
 
         [Theory]
@@ -381,6 +396,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
                 "POST /api/nsk/v1/booking/contacts",
                 $"PUT /api/nsk/v3/booking/passengers/{Adult1}",
                 "GET /api/nsk/v1/booking",
+                "GET /api/nsk/v1/booking",
                 "POST /api/nsk/v4/booking/payments",
                 "POST /api/nsk/v3/booking",
                 "GET /api/nsk/v1/booking"
@@ -391,7 +407,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Contains("\"forceWaveOnSell\":false", bundle);
             Assert.Contains("\"currencyCode\":\"INR\"", bundle);
             Assert.Equal(ProviderHarness.Token, Handler.Requests[2].Authorization);
-            Assert.Contains("\"amount\":5895", Handler.Requests[6].Body);
+            Assert.Contains("\"amount\":5895", Handler.Requests[7].Body);
             Assert.Equal((BookingResponseStatus.Successful, Pnr), (response.Status, response.PNR));
         }
 
@@ -461,7 +477,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Confirmed(ConfirmedFare);
             var itinerary = Itinerary(repriced.Flights.SelectMany(f => f).ToArray(), Adult());
 
-            Assert.IsType<ApiOkResponse>(await provider.Booking(itinerary, repriced.TransactionIdentifier, null!));
+            Assert.IsType<ApiOkResponse>(await Book(provider, itinerary, repriced.TransactionIdentifier));
             Assert.Contains("\"fareAvailabilityKey\":\"F-EP\"", Handler.Requests[before + 1].Body);
         }
 
@@ -585,6 +601,221 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             {
                 Assert.All(_harness.Archive, a => Assert.DoesNotContain(secret, a.Content));
             }
+        }
+
+        private const string NewToken = "eyJuZXctYm9va3NzciJ9";
+        private const string NewLoginOk = "{\"data\":{\"token\":\"" + NewToken + "\",\"idleTimeoutInMinutes\":15}}";
+
+        /// <summary>DEL-BOM-COK on one journey (J314): flights 314 and 315.</summary>
+        private static FlightItinerary Connecting(params FlightPassenger[] passengers) =>
+            Itinerary(new[] { Segment("314", "DEL", "BOM"), Segment("315", "BOM", "COK", segmentId: 2) }, passengers);
+
+        /// <summary>A special request as the passenger page's dropdown sends it; no segment = every segment.</summary>
+        private static SSRInfo Special(string code, params string[] segments) => new()
+        {
+            Code = code,
+            SSRType = AirIndiaExpressBookingPlanner.SpecialRequestSsrType,
+            SuppInfo = new List<SSRResp> { new() { Keys = segments } }
+        };
+
+        /// <summary>A type-0 offer on one segment whose dotREZ key names the segment and the passenger, priced 0.</summary>
+        private static object SegmentOffer(string code, string segment, params string[] passengers) => new
+        {
+            ssrCode = code,
+            passengersAvailability = passengers.ToDictionary(p => p, p => (object)new { ssrKey = $"K-{code}-{segment}-{p}", passengerKey = p, price = 0m }),
+            ssrType = 0,
+            name = code,
+            available = (int?)null
+        };
+
+        private static string ConnectingSsrs() => SsrAvailability(
+            new[] { JourneySsrs("J314", Offer("PBAB", 3, "+ 5 kg Check-in Baggage", null, (Adult1, BagPrice), (Child1, BagPrice))) },
+            new[] { LegSsrs("314", "DEL", "BOM", Offer("SICB", 2, "Sandwich + Coffee", 1500, (Adult1, MealPrice))) },
+            new[]
+            {
+                SegmentSsrs("314", "DEL", "BOM", SegmentOffer("WCHR", "S1", Adult1, Child1)),
+                SegmentSsrs("315", "BOM", "COK", SegmentOffer("WCHR", "S2", Adult1, Child1), SegmentOffer("MAAS", "S2", Adult1, Child1))
+            });
+
+        private static string WithExtras(decimal extras)
+        {
+            Assert.True(AirIndiaExpressSellKey.TryParse(Key(), out var key));
+            return key.WithExtras(extras).Format();
+        }
+
+        [Fact]
+        public async Task BookSSR_sells_every_passengers_ssrs_on_every_segment_in_one_call_and_keeps_the_booking_for_pay_now()
+        {
+            var adult = Adult();
+            adult.BaggageCode = "PBAB";
+            adult.MealType = "SICB,";
+            adult.SSRInfos = new List<SSRInfo> { Special("wchr"), new() { Code = "VGML", SSRType = "Meals" } };
+            var child = Child();
+            child.SSRInfos = new List<SSRInfo> { Special("MAAS", "BOM-COK") };
+            var infant = Infant();
+            infant.SSRInfos = new List<SSRInfo> { Special("WCHR") };
+            var itinerary = Connecting(adult, child, infant);
+            var result = new SearchResult { TransactionIdentifier = Key() };
+            Sold((Adult1, "ADT"), (Child1, "CHD")).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done)
+                .Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, ConnectingSsrs()).Enqueue(HttpStatusCode.OK, Done)
+                .Enqueue(HttpStatusCode.OK, Booking(ConfirmedFare + BagPrice + MealPrice));
+
+            var response = (BookingResponse)Assert.IsType<ApiOkResponse>(await Provider().BookSSR(itinerary, result)).Result;
+
+            var sale = Assert.Single(Handler.Requests, r => r.Method == "POST" && new Uri(r.Uri).AbsolutePath == "/api/nsk/v3/booking/ssrs");
+            Assert.Contains("\"keys\":[" + string.Join(",", new[]
+            {
+                $"K-PBAB-{Adult1}", $"K-SICB-{Adult1}", $"K-WCHR-S1-{Adult1}", $"K-WCHR-S2-{Adult1}", $"K-MAAS-S2-{Child1}"
+            }.Select(k => $"{{\"ssrKey\":\"{k}\",\"count\":1}}")) + "]", sale.Body);
+            Assert.Contains("\"currencyCode\":\"INR\"", sale.Body);
+            Assert.DoesNotContain("VGML", sale.Body);
+            Assert.DoesNotContain(Handler.Requests, r => r.Uri.Contains("/payments") || r.Method == "POST" && r.Uri.EndsWith("/api/nsk/v3/booking", StringComparison.Ordinal));
+            Assert.Equal((BookingResponseStatus.Successful, ProductType.Flight), (response.Status, response.ProdType));
+            Assert.Same(itinerary, response.FlightItinerary);
+            Assert.Equal(ProviderHarness.Token, result.JSessionId);
+            Assert.True(AirIndiaExpressSellKey.TryParse(result.TransactionIdentifier, out var key));
+            Assert.Equal((ConfirmedFare, BagPrice + MealPrice), (key.Total, key.Extras));
+        }
+
+        [Fact]
+        public async Task A_special_request_for_a_segment_not_in_the_trip_sends_nothing()
+        {
+            var adult = Adult();
+            adult.SSRInfos = new List<SSRInfo> { Special("WCHR", "DXB-COK") };
+
+            var error = Assert.IsType<ApiErrorResponse>(await Provider().BookSSR(Connecting(adult), new SearchResult { TransactionIdentifier = Key() }));
+
+            Assert.Equal("The chosen special requests cannot be read. Please choose them again.", error.Error);
+            Assert.Empty(Handler.Requests);
+        }
+
+        [Fact]
+        public async Task A_special_request_aix_does_not_offer_the_passenger_is_refused_before_the_sale()
+        {
+            var adult = Adult();
+            adult.SSRInfos = new List<SSRInfo> { Special("MAAS", "DEL-BOM") };
+            Sold().Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, ConnectingSsrs());
+
+            var error = Assert.IsType<ApiErrorResponse>(await Provider().BookSSR(Connecting(adult), new SearchResult { TransactionIdentifier = Key() }));
+
+            Assert.Equal(AirIndiaExpressBookingExtras.ExtraNotOnSale, error.Error);
+            Assert.EndsWith("/ssrs/availability", Handler.Requests[^1].Uri);
+        }
+
+        [Fact]
+        public async Task BookSSR_logs_in_on_its_own_even_when_the_fare_keeps_a_search_token_and_keeps_its_new_token()
+        {
+            var result = new SearchResult { TransactionIdentifier = Key(), JSessionId = ProviderHarness.Token };
+            Handler.Enqueue(HttpStatusCode.OK, NewLoginOk).Enqueue(HttpStatusCode.OK, TripSell((Adult1, "ADT"))).Enqueue(HttpStatusCode.OK, Done)
+                .Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Booking(ConfirmedFare));
+
+            Assert.IsType<ApiOkResponse>(await Provider().BookSSR(OneWay(), result));
+
+            Assert.Equal(new[] { "POST /api/nsk/v1/token", "POST /api/nsk/v4/trip/sell" }, Paths().Take(2));
+            Assert.DoesNotContain("DELETE /api/nsk/v1/booking/journeys", Paths());
+            Assert.All(Handler.Requests.Skip(1), r => Assert.Equal(NewToken, r.Authorization));
+            Assert.Equal(NewToken, result.JSessionId);
+        }
+
+        [Fact]
+        public async Task A_return_trip_sells_a_bag_per_journey_and_a_special_request_on_the_named_segment_in_one_call()
+        {
+            var adult = Adult();
+            adult.BaggageCode = "PBAB,PBAC";
+            adult.SSRInfos = new List<SSRInfo> { Special("WCHR", "BOM-DEL") };
+            var itinerary = Itinerary(new[] { Segment("314", "DEL", "BOM"), Segment("315", "BOM", "DEL", group: 1, segmentId: 2) }, adult);
+            var result = new SearchResult { TransactionIdentifier = Key(ConfirmedFare, ("J314", "F-EP"), ("J315", "F-EP")) };
+            var ssrs = SsrAvailability(
+                new[]
+                {
+                    JourneySsrs("J314", Offer("PBAB", 3, "+ 5 kg", null, (Adult1, BagPrice))),
+                    JourneySsrs("J315", Offer("PBAC", 3, "+ 10 kg", null, (Adult1, 3000m)))
+                },
+                Array.Empty<object>(),
+                new[] { SegmentSsrs("314", "DEL", "BOM", SegmentOffer("WCHR", "S1", Adult1)), SegmentSsrs("315", "BOM", "DEL", SegmentOffer("WCHR", "S2", Adult1)) });
+            Sold().Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, ssrs).Enqueue(HttpStatusCode.OK, Done)
+                .Enqueue(HttpStatusCode.OK, Booking(ConfirmedFare + BagPrice + 3000m));
+
+            Assert.IsType<ApiOkResponse>(await Provider().BookSSR(itinerary, result));
+
+            var sale = Assert.Single(Handler.Requests, r => r.Method == "POST" && new Uri(r.Uri).AbsolutePath == "/api/nsk/v3/booking/ssrs");
+            Assert.Contains($"\"keys\":[{{\"ssrKey\":\"K-PBAB-{Adult1}\",\"count\":1}},{{\"ssrKey\":\"K-PBAC-{Adult1}\",\"count\":1}},{{\"ssrKey\":\"K-WCHR-S2-{Adult1}\",\"count\":1}}]", sale.Body);
+            Assert.True(AirIndiaExpressSellKey.TryParse(result.TransactionIdentifier, out var key));
+            Assert.Equal(BagPrice + 3000m, key.Extras);
+        }
+
+        [Fact]
+        public async Task A_paid_special_request_is_refused_before_anything_is_sold()
+        {
+            var adult = Adult();
+            adult.SSRInfos = new List<SSRInfo> { Special("SBHC", "DEL-BOM") };
+            var ssrs = SsrAvailability(Array.Empty<object>(), Array.Empty<object>(),
+                new[] { SegmentSsrs("314", "DEL", "BOM", Offer("SBHC", 0, "Special equipment Handling Fee 3 Pc", null, (Adult1, 6000m))) });
+            Sold().Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, ssrs);
+
+            var error = Assert.IsType<ApiErrorResponse>(await Provider().BookSSR(OneWay(adult), new SearchResult { TransactionIdentifier = Key() }));
+
+            Assert.Equal(AirIndiaExpressBookingExtras.PaidSpecialRequestRefused, error.Error);
+            Assert.EndsWith("/ssrs/availability", Handler.Requests[^1].Uri);
+        }
+
+        [Fact]
+        public async Task A_refused_BookSSR_keeps_nothing_for_pay_now()
+        {
+            var result = new SearchResult { TransactionIdentifier = Key() };
+            Sold().Enqueue(HttpStatusCode.BadRequest, Refusal("nsk:Contact:InvalidEmail"));
+
+            Assert.IsType<ApiErrorResponse>(await Provider().BookSSR(OneWay(), result));
+
+            Assert.Null(result.JSessionId);
+            Assert.Equal(Key(), result.TransactionIdentifier);
+        }
+
+        [Fact]
+        public async Task Pay_now_without_a_bookssr_booking_sends_nothing()
+        {
+            var withoutToken = Provider();
+            var withoutExtras = Provider();
+            withoutExtras.UseFlightSession(new SearchResult { JSessionId = ProviderHarness.Token });
+
+            Assert.Equal(AirIndiaExpressProvider.BookingSessionExpiredMessage,
+                Assert.IsType<ApiErrorResponse>(await withoutToken.Booking(OneWay(), WithExtras(0), null!)).Error);
+            Assert.Equal(AirIndiaExpressProvider.BookingSessionExpiredMessage,
+                Assert.IsType<ApiErrorResponse>(await withoutExtras.Booking(OneWay(), Key(), null!)).Error);
+            Assert.Empty(Handler.Requests);
+        }
+
+        [Theory]
+        [InlineData(HttpStatusCode.Unauthorized, null, null)]
+        [InlineData(HttpStatusCode.OK, 5195.0, null)]
+        [InlineData(HttpStatusCode.OK, 4995.0, Pnr)]
+        public async Task Pay_now_whose_booking_in_progress_is_gone_or_different_pays_nothing(HttpStatusCode status, double? balance, string? recordLocator)
+        {
+            var provider = Provider();
+            provider.UseFlightSession(new SearchResult { JSessionId = ProviderHarness.Token });
+            Handler.Enqueue(status, balance == null ? Refusal("nsk-server:SessionTokenExpired") : Booking((decimal)balance.Value, recordLocator: recordLocator));
+
+            var error = Assert.IsType<ApiErrorResponse>(await provider.Booking(OneWay(), WithExtras(0), null!));
+
+            Assert.Equal(AirIndiaExpressProvider.BookingSessionExpiredMessage, error.Error);
+            Assert.Equal(new[] { "GET /api/nsk/v1/booking" }, Paths());
+            Assert.Equal(ProviderHarness.Token, Handler.Requests[0].Authorization);
+        }
+
+        [Fact]
+        public async Task Pay_now_pays_the_bookssr_total_on_the_same_token_without_a_login()
+        {
+            var provider = Provider();
+            provider.UseFlightSession(new SearchResult { JSessionId = ProviderHarness.Token });
+            Handler.Enqueue(HttpStatusCode.OK, Booking(ConfirmedFare + BagPrice)).Enqueue(HttpStatusCode.OK, Done)
+                .Enqueue(HttpStatusCode.OK, Done).Enqueue(HttpStatusCode.OK, Booking(0, status: 2, recordLocator: Pnr));
+
+            var response = (BookingResponse)Assert.IsType<ApiOkResponse>(await provider.Booking(OneWay(), WithExtras(BagPrice), null!)).Result;
+
+            Assert.Equal(new[] { "GET /api/nsk/v1/booking", "POST /api/nsk/v4/booking/payments", "POST /api/nsk/v3/booking", "GET /api/nsk/v1/booking" }, Paths());
+            Assert.All(Handler.Requests, r => Assert.Equal(ProviderHarness.Token, r.Authorization));
+            Assert.Contains("\"amount\":6995", Handler.Requests[1].Body);
+            Assert.Equal((BookingResponseStatus.Successful, Pnr), (response.Status, response.PNR));
         }
     }
 }

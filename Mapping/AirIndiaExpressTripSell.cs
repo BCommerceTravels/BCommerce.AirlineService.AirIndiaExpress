@@ -54,6 +54,14 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             return adults.Count == plan.Adults && children.Count == plan.Children ? adults.Concat(children).ToList() : null;
         }
 
+        /// <summary>Each sold passenger key's type code (ADT / CHD), as the sale states it.</summary>
+        internal static IReadOnlyDictionary<string, string> PassengerTypes(NavitaireBookingData? booking) =>
+            (booking?.Passengers ?? new Dictionary<string, NavitaireBookingPassenger?>())
+                .Select(p => (Key: (p.Value?.PassengerKey ?? p.Key)?.Trim(), Type: p.Value?.PassengerTypeCode?.Trim().ToUpperInvariant()))
+                .Where(p => !string.IsNullOrEmpty(p.Key) && !string.IsNullOrEmpty(p.Type))
+                .GroupBy(p => p.Key!, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().Type!, StringComparer.Ordinal);
+
         /// <summary>True when AIX marks any sold segment international (passports are then required, business spec 3.3).</summary>
         internal static bool IsInternational(NavitaireBookingData? booking) =>
             booking?.Journeys?.Any(j => j?.Segments?.Any(s => s?.International == true) == true) == true;

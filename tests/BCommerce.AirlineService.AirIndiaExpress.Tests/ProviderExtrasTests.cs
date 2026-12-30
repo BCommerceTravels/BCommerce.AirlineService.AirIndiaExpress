@@ -1,8 +1,10 @@
 using System.Net;
+using BCommerce.AirlineService.AirIndiaExpress.Models;
 using BCommerce.AirlineService.AirIndiaExpress.Providers;
 using BCommerce.Shared;
 using BCommerce.Shared.Infra.Handler;
 using BCommerce.Shared.Models;
+using Microsoft.Extensions.Caching.Memory;
 using Xunit;
 using static BCommerce.AirlineService.AirIndiaExpress.Tests.ExtrasTestData;
 
@@ -17,8 +19,17 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         private FakeHttpHandler Handler => _harness.Handler;
 
         private static string OneWaySsrs() => SsrAvailability(
-            new[] { JourneySsrs("J314", Offer("PBAB", 0, "+ 5 kg Check-in Baggage", null, (Adult1, 2000m))) },
-            new[] { LegSsrs("314", "DEL", "BOM", Offer("SICB", 2, "Sandwich + Coffee", 1500, (Adult1, 350m))) });
+            new[] { JourneySsrs("J314", Offer("PBAB", 3, "+ 5 kg Check-in Baggage", null, (Adult1, 2000m))) },
+            new[] { LegSsrs("314", "DEL", "BOM", Offer("SICB", 2, "Sandwich + Coffee", 1500, (Adult1, 350m))) },
+            new[] { SegmentSsrs("314", "DEL", "BOM", Offer("WCHR", 0, "Wheelchair Unable to walk long distance", null, (Adult1, 0m))) });
+
+        private const string SsrAvailabilityPath = "/api/nsk/v2/booking/ssrs/availability";
+
+        private int SsrReads() => Handler.Requests.Count(r => r.Uri.EndsWith(SsrAvailabilityPath, StringComparison.Ordinal));
+
+        private static MemoryCache SharedCache() => new(new MemoryCacheOptions());
+
+        private static List<T> Rows<T>(ApiResponseHandler answer) => (List<T>)Assert.IsType<ApiOkResponse>(answer).Result;
 
         private static string OneWaySeatMap(string origin = "DEL", string destination = "BOM") => SeatMap(SeatMapEntry(origin, destination,
             new[] { Unit("1A", 21, properties: new[] { "WINDOW" }), Unit("12A", 26, properties: new[] { "EXITROW" }) },
@@ -205,21 +216,96 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
         }
 
         [Fact]
-        public async Task BookSSR_and_GetBaggageFare_send_nothing()
+        public async Task GetBaggageFare_and_a_BookSSR_without_a_confirmed_fare_send_nothing()
         {
             var provider = _harness.Provider();
-            var itinerary = new FlightItinerary();
 
-            var booked = (BookingResponse)Assert.IsType<ApiOkResponse>(await provider.BookSSR(itinerary, new SearchResult())).Result;
             var fare = Assert.IsType<ApiOkResponse>(await provider.GetBaggageFare(new SearchResult(), Array.Empty<string>(), new List<string>(), string.Empty, string.Empty, new Dictionary<string, decimal>()));
 
-            Assert.Equal((BookingResponseStatus.Successful, ProductType.Flight), (booked.Status, booked.ProdType));
-            Assert.Same(itinerary, booked.FlightItinerary);
             Assert.Empty((string[])fare.Result);
+            Assert.IsType<ApiErrorResponse>(await provider.BookSSR(new FlightItinerary(), new SearchResult()));
             Assert.IsType<ApiErrorResponse>(await provider.BookSSR(null!, new SearchResult()));
             Assert.Empty(Handler.Requests);
         }
 
         private static string? ErrorOf(ApiResponseHandler answer) => Assert.IsType<ApiErrorResponse>(answer).Error;
+
+        [Fact]
+        public async Task Special_requests_come_from_the_segment_ssrs_by_passenger()
+        {
+            var (provider, cached) = await _harness.SearchedOneWay();
+            EnqueueSold();
+            Handler.Enqueue(HttpStatusCode.OK, OneWaySsrs());
+
+            var row = Assert.Single(Rows<AirIndiaExpressSpecialService>(await provider.GetSpecialServiceDetails(cached)));
+
+            Assert.Equal(("WCHR", "Wheelchair Unable to walk long distance", 0m, "INR", 1, "ADT", 1),
+                (row.SsrCode, row.Description, row.Price, row.CurrencyCode, row.SegmentId, row.PassengerType, row.PassengerNumber));
+        }
+
+        [Fact]
+        public async Task Baggage_meals_and_special_requests_share_one_ssr_availability_read()
+        {
+            var (provider, cached) = await _harness.SearchedOneWay();
+            EnqueueSold();
+            Handler.Enqueue(HttpStatusCode.OK, OneWaySsrs());
+
+            Assert.Single(Rows<BaggageResponse>(await provider.GetBaggageDetails(cached)));
+            Assert.Single(Rows<MealResponse>(await provider.GetMealDetails(cached)));
+            Assert.Single(Rows<AirIndiaExpressSpecialService>(await provider.GetSpecialServiceDetails(cached)));
+
+            Assert.Equal(SearchRequests + 3, Handler.Requests.Count);
+            Assert.Equal(1, SsrReads());
+        }
+
+        [Fact]
+        public async Task Baggage_and_meals_asked_together_wait_for_one_read_across_providers_on_one_cache()
+        {
+            var cache = SharedCache();
+            var (_, cached) = await _harness.SearchedOneWay();
+            EnqueueSold();
+            Handler.Enqueue(HttpStatusCode.OK, OneWaySsrs());
+
+            var answers = await Task.WhenAll(
+                Task.Run(() => _harness.Provider(cache: cache).GetBaggageDetails(cached)),
+                Task.Run(() => _harness.Provider(cache: cache).GetMealDetails(cached)));
+
+            Assert.All(answers, a => Assert.IsType<ApiOkResponse>(a));
+            Assert.Equal(1, SsrReads());
+        }
+
+        [Fact]
+        public async Task A_failed_read_is_not_kept_and_the_next_call_reads_again()
+        {
+            var (provider, cached) = await _harness.SearchedOneWay();
+            EnqueueSold();
+            Handler.Enqueue(HttpStatusCode.InternalServerError, "{\"errors\":[{\"code\":\"x\"}],\"data\":null}");
+            EnqueueSold();
+            Handler.Enqueue(HttpStatusCode.OK, OneWaySsrs());
+
+            Assert.Equal(AirIndiaExpressProvider.MealsNotAvailableMessage, ErrorOf(await provider.GetMealDetails(cached)));
+            Assert.IsType<ApiOkResponse>(await provider.GetMealDetails(cached));
+            Assert.Equal(2, SsrReads());
+        }
+
+        [Fact]
+        public async Task Another_result_or_another_account_does_not_reuse_the_answer()
+        {
+            var cache = SharedCache();
+            var (_, cached) = await _harness.SearchedOneWay();
+            for (int i = 0; i < 3; i++)
+            {
+                EnqueueSold();
+                Handler.Enqueue(HttpStatusCode.OK, OneWaySsrs());
+            }
+
+            await _harness.Provider(cache: cache).GetMealDetails(cached);
+            cached.FlightGuId = Guid.NewGuid().ToString();
+            await _harness.Provider(cache: cache).GetMealDetails(cached);
+            var otherAccount = new Dictionary<string, string> { ["DomainCode"] = "TOP", ["UserName"] = "OTHERUSER", ["Password"] = ProviderHarness.Password };
+            await _harness.Provider(otherAccount, cache: cache).GetMealDetails(cached);
+
+            Assert.Equal(3, SsrReads());
+        }
     }
 }

@@ -6,24 +6,31 @@ using BCommerce.Shared.Models;
 
 namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
 {
-    /// <summary>What the extras are read against: the cached result, its sell key, the sold passenger keys and the currency.</summary>
-    internal sealed record ExtrasContext(SearchResult Cached, AirIndiaExpressSellKey Key, IReadOnlyList<string> PassengerKeys, string Currency);
+    /// <summary>
+    /// What the extras are read against: the cached result, its sell key, the sold passenger keys, the currency, and each
+    /// sold key's passenger type (ADT / CHD) from the sale.
+    /// </summary>
+    internal sealed record ExtrasContext(SearchResult Cached, AirIndiaExpressSellKey Key, IReadOnlyList<string> PassengerKeys, string Currency,
+        IReadOnlyDictionary<string, string>? PassengerTypes = null);
 
     /// <summary>Rows built from an SSR availability answer, and what was left out (for the log).</summary>
     internal sealed record ExtrasRows<T>(List<T> Rows, List<string> LeftOut);
 
     /// <summary>
-    /// Excess baggage and meals from <c>booking/ssrs/availability</c> (design doc §8), in the CoreFares / Amadeus row
+    /// Baggage (ssrType 3), meals (ssrType 2) and special requests (ssrType 0) from <c>booking/ssrs/availability</c> (design doc §8), in the CoreFares / Amadeus row
     /// convention the Airline API and UI already read: baggage per journey on its first segment, meals per segment
     /// (<c>SegmentId</c> = the segment's <c>FareInfoKey</c>). Amounts are AIX's totals with GST, in the supplier currency.
     /// </summary>
     internal static class AirIndiaExpressExtrasMapper
     {
-        /// <summary>"Initial booking" excess check-in baggage (PBAB 5 kg … PBAF 25 kg); PBL* (after booking) and PBC* (cabin) are not offered.</summary>
-        internal const string BaggageCodePrefix = "PBA";
+        /// <summary>dotREZ ssrType of a baggage SSR (owner decision 2026-12-29: baggage is strictly type 3).</summary>
+        internal const int BaggageSsrType = 3;
 
         /// <summary>dotREZ ssrType of a meal or drink.</summary>
         internal const int MealSsrType = 2;
+
+        /// <summary>dotREZ ssrType of a standard SSR, offered as a special request (owner decision 2026-12-29: all of them).</summary>
+        internal const int SpecialSsrType = 0;
 
         /// <summary>The platform's ancillary type of a check-in bag (as CoreFares).</summary>
         internal const long BaggageAncillaryType = 1;
@@ -106,6 +113,75 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
         }
 
         /// <summary>
+        /// Special requests (ssrType 0) per segment and per seated passenger, from that passenger's own entry: each segment
+        /// of <c>segmentSsrs</c> matched to the cached flight by flight number and stations. A sold-out SSR, a passenger with
+        /// no entry or a negative price gets no row; a free one stays.
+        /// </summary>
+        internal static ExtrasRows<AirIndiaExpressSpecialService> SpecialServices(NavitaireSsrAvailabilityData? data, ExtrasContext context)
+        {
+            var rows = new List<AirIndiaExpressSpecialService>();
+            var leftOut = new List<string>();
+            var passengers = NumberedPassengers(context);
+            var flights = context.Cached.Flights.SelectMany(group => group).Where(f => f != null).ToList();
+            foreach (var segment in data?.SegmentSsrs?.Where(s => s != null) ?? Enumerable.Empty<NavitaireSegmentSsrs?>())
+            {
+                var flight = flights.FirstOrDefault(f => SameFlight(f, segment!.SegmentDetails));
+                if (flight == null || !TryFareInfoKey(flight, out int segmentId))
+                {
+                    leftOut.Add($"segment {segment!.SegmentDetails?.Origin}-{segment.SegmentDetails?.Destination}: matches no flight of the result");
+                    continue;
+                }
+
+                foreach (var offer in OffersOf(segment!.Ssrs, o => o.SsrType == SpecialSsrType))
+                {
+                    if (offer.Available == 0)
+                    {
+                        leftOut.Add($"{offer.SsrCode} segment {segmentId}: sold out");
+                        continue;
+                    }
+
+                    foreach (var (key, type, number) in passengers)
+                    {
+                        decimal? price = offer.PassengersAvailability != null && offer.PassengersAvailability.TryGetValue(key, out var priced) ? priced?.Price : null;
+                        if (price is not >= 0)
+                        {
+                            leftOut.Add($"{offer.SsrCode} segment {segmentId} {type}{number}: {(price == null ? "not on sale" : "negative price")}");
+                            continue;
+                        }
+
+                        rows.Add(new AirIndiaExpressSpecialService
+                        {
+                            SsrCode = offer.SsrCode!,
+                            Description = Description(offer),
+                            Price = price.Value,
+                            CurrencyCode = context.Currency,
+                            SegmentId = segmentId,
+                            Origin = flight.Origin?.AirportCode ?? string.Empty,
+                            Destination = flight.Destination?.AirportCode ?? string.Empty,
+                            FlightNumber = flight.FlightNumber ?? string.Empty,
+                            PassengerType = type,
+                            PassengerNumber = number
+                        });
+                    }
+                }
+            }
+
+            return new ExtrasRows<AirIndiaExpressSpecialService>(rows, leftOut);
+        }
+
+        /// <summary>The sold keys with their type and 1-based number within it, adults first, each type in key order.</summary>
+        private static List<(string Key, string Type, int Number)> NumberedPassengers(ExtrasContext context)
+        {
+            var types = context.PassengerTypes ?? new Dictionary<string, string>();
+            return new[] { AirIndiaExpressSearchRequestMapper.AdultType, AirIndiaExpressSearchRequestMapper.ChildType }
+                .SelectMany(type => context.PassengerKeys
+                    .Where(key => types.TryGetValue(key, out var sold) && sold == type)
+                    .OrderBy(key => key, StringComparer.Ordinal)
+                    .Select((key, index) => (key, type, index + 1)))
+                .ToList();
+        }
+
+        /// <summary>
         /// The price every passenger pays, or null (with the reason) when one has no price, or they differ: the UI shows one
         /// list per journey or segment for all passengers, so a row must be right for each of them.
         /// </summary>
@@ -158,7 +234,8 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             BagaggeDropdownKey = $"{offer.SsrCode}:{price.ToString(CultureInfo.InvariantCulture)}"
         };
 
-        private static bool IsBaggage(NavitaireSsrOffer offer) => offer.SsrCode!.StartsWith(BaggageCodePrefix, StringComparison.Ordinal);
+        /// <summary>A baggage SSR: strictly dotREZ ssrType 3 (owner decision 2026-12-29), whatever its code.</summary>
+        internal static bool IsBaggage(NavitaireSsrOffer offer) => offer.SsrType == BaggageSsrType;
 
         /// <summary>The offers with a code that pass <paramref name="filter"/>, each code once.</summary>
         private static IEnumerable<NavitaireSsrOffer> OffersOf(List<NavitaireSsrOffer?>? offers, Func<NavitaireSsrOffer, bool> filter) =>
