@@ -214,11 +214,46 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             tier.FareType = "Xtra Pack";
             tier.Flights[0][0].SegmentFareType = "Xtra Pack";
             tier.Flights[0][0].UapiSegmentRefKey = "Xtra Pack includes:";
+            tier.Flights[0][0].Inclusions = "Fare: VLPL, Other services: Priority Baggage";
             var repriced = Result();
 
             AirIndiaExpressBundleMapper.CopyLabels(tier, repriced);
 
             Assert.Equal(("Xtra Pack", "Xtra Pack", "Xtra Pack includes:"), (repriced.FareType, repriced.Flights[0][0].SegmentFareType, repriced.Flights[0][0].UapiSegmentRefKey));
+            Assert.Equal("Fare: VLPL, Other services: Priority Baggage", repriced.Flights[0][0].Inclusions);
+        }
+
+        [Fact]
+        public void A_bundle_offer_carries_the_standard_inclusions_line_without_its_marker_ssr()
+        {
+            var meal = Bundle("NCOC", "J314", new[] { ("NCOC", "Cheddar Chives Omelette with Filter Coffee"), ("HCFI", "Filter Coffee"), ("PRBG", "Priority Baggage") }, ("ADT", 3m));
+
+            var offer = Assert.Single(Offers(BundleAvailability(meal), OneAdult, new List<string>()));
+
+            Assert.Equal("Fare: NCOC, Other services: Filter Coffee; Priority Baggage", offer.Inclusions);
+        }
+
+        [Fact]
+        public void A_bundle_with_nothing_named_states_only_its_fare()
+        {
+            var bare = Bundle("VLPX", "J314", Array.Empty<(string, string)>(), ("ADT", 100m));
+
+            var offer = Assert.Single(Offers(BundleAvailability(bare), OneAdult, new List<string>()));
+
+            Assert.Equal("Fare: VLPX", offer.Inclusions);
+        }
+
+        [Fact]
+        public void A_tier_writes_its_bundle_inclusions_on_each_segment_and_leaves_the_searched_result_as_it_was()
+        {
+            var searched = Result();
+            searched.Flights[0][0].Inclusions = "Fare: Economy Sale Fare";
+            var offer = Offer("VLPL", "VLPL", 900) with { Inclusions = "Fare: VLPL, Other services: Priority Baggage" };
+
+            var tiers = AirIndiaExpressBundleMapper.Tiers(searched, KeyWith((null, null)), new[] { (IReadOnlyList<BundleOffer>)new[] { offer } }, OneAdult);
+
+            Assert.Equal("Fare: VLPL, Other services: Priority Baggage", Assert.Single(tiers).Flights[0][0].Inclusions);
+            Assert.Equal("Fare: Economy Sale Fare", searched.Flights[0][0].Inclusions);
         }
 
         [Fact]
