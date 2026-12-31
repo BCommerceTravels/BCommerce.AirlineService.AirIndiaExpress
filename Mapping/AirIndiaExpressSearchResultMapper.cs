@@ -223,7 +223,9 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                 SegmentFareType = AirIndiaExpressProductClasses.Name(fare.ProductClass),
                 DepTerminal = firstLeg?.DepartureTerminal ?? string.Empty,
                 ArrTerminal = lastLeg?.ArrivalTerminal ?? string.Empty,
-                Craft = firstLeg?.EquipmentType ?? string.Empty,
+                Craft = (firstLeg?.EquipmentType ?? string.Empty).Trim(),
+                // Search states only the fare (product class); a FareOffers bundle replaces this line with its contents.
+                Inclusions = FlightInclusionsLine.Build(new FlightInclusionsParts { Fare = AirIndiaExpressProductClasses.Name(fare.ProductClass) }),
                 ETicketEligible = true,
                 FlightStatus = FlightStatus.Confirmed
             };

@@ -62,6 +62,17 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Tests
             Assert.Equal(("Z", "Economy", "Economy Sale Fare", "1"), (flight.BookingClass, flight.CabinClass, flight.SegmentFareType, flight.FareInfoKey));
             Assert.Equal(("3", "1", "320"), (flight.DepTerminal, flight.ArrTerminal, flight.Craft));
             Assert.Equal((0, false), (flight.Stops, flight.StopOver));
+            // Search states only the fare; the configured baggage estimate is not a supplier fact, so it is not in the line.
+            Assert.Equal("Fare: Economy Sale Fare", flight.Inclusions);
+        }
+
+        [Fact]
+        public void Search_results_carry_no_mini_rules()
+        {
+            var result = Assert.Single(Map(DirectOneWay(), OneWay(), new PricingContext(1, 0, false), baggage: "EP:15"));
+
+            Assert.Empty(result.FareRules);
+            Assert.Equal("Fare: Economy Sale Fare", result.Flights[0][0].Inclusions);
         }
 
         [Fact]

@@ -11,7 +11,11 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
     /// A bundle on sale on one journey: its code, the label shown for it (the code: owner decision 2026-12-29), contents text and
     /// price per passenger by type code.
     /// </summary>
-    internal sealed record BundleOffer(string Code, string Name, string? Contents, IReadOnlyDictionary<string, decimal> Prices);
+    internal sealed record BundleOffer(string Code, string Name, string? Contents, IReadOnlyDictionary<string, decimal> Prices)
+    {
+        /// <summary>The standard inclusions line of the bundle (<see cref="FlightInclusionsLine"/>): its label and the SSRs it includes.</summary>
+        internal string? Inclusions { get; init; }
+    }
 
     /// <summary>
     /// FareOffers for AIX (design doc §12): reads bundle availability into offers, builds one priced tier per bundle choice
@@ -23,6 +27,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
 
         private const string ContentsHeading = " includes:";
         private const string ContentsBullet = "• ";
+        private const string InclusionsItemSeparator = "; ";
 
         /// <summary>The body of one journey's bundle availability: every bundle valid for the sold passengers.</summary>
         internal static NavitaireBundleAvailabilityRequest AvailabilityRequest(string journeyKey, IReadOnlyList<string> passengerKeys, string currency) => new()
@@ -94,7 +99,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
             reason = string.Empty;
             // The label is the bundle code (owner decision 2026-12-29): AIX names a bundle's marker SSR after a meal on some
             // bundles (NCOC "Cheddar Chives Omelette with Filter Coffee"), so that name is not used as the bundle's label.
-            return new BundleOffer(code, code, ContentsText(code, included), prices);
+            return new BundleOffer(code, code, ContentsText(code, included), prices) { Inclusions = InclusionsLine(code, included) };
         }
 
         /// <summary>The price rows of the asked journey: by dictionary key, or by the entry's own journey key.</summary>
@@ -115,7 +120,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
         /// <summary>"VLPL includes:" and one bullet per included SSR (the bundle's own marker SSR is not listed); null when none is named.</summary>
         internal static string? ContentsText(string code, IReadOnlyList<NavitaireBundleIncludedSsr> included)
         {
-            var items = included.Where(s => !IsMarker(s, code)).Select(SsrName).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var items = IncludedNames(code, included);
             if (items.Count == 0)
             {
                 return null;
@@ -129,6 +134,20 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
 
             return text.ToString();
         }
+
+        /// <summary>
+        /// The bundle as the standard inclusions line: Fare = its label, Other services = the included SSRs it names (AIX names them
+        /// freely, e.g. a meal "Cheddar Chives Omelette", so they are listed as named, not sorted into seat or meal).
+        /// </summary>
+        internal static string? InclusionsLine(string code, IReadOnlyList<NavitaireBundleIncludedSsr> included) =>
+            FlightInclusionsLine.Build(new FlightInclusionsParts
+            {
+                Fare = code,
+                OtherServices = IncludedNames(code, included) is { Count: > 0 } items ? string.Join(InclusionsItemSeparator, items) : null
+            });
+
+        private static List<string> IncludedNames(string code, IReadOnlyList<NavitaireBundleIncludedSsr> included) =>
+            included.Where(s => !IsMarker(s, code)).Select(SsrName).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
         private static bool IsMarker(NavitaireBundleIncludedSsr ssr, string code) =>
             string.Equals(ssr.SsrCode?.Trim(), code, StringComparison.OrdinalIgnoreCase);
@@ -216,6 +235,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
                         // ServiceBundleId is numeric (Air Arabia's id) and read by nobody outside OneAPI; the code is in the key.
                         segment.SegmentFareType = offer.Name;
                         segment.UapiSegmentRefKey = offer.Contents;
+                        segment.Inclusions = offer.Inclusions;
                     }
 
                     names.Add(offer.Name);
@@ -305,6 +325,7 @@ namespace BCommerce.AirlineService.AirIndiaExpress.Mapping
 
                     to[index].SegmentFareType = from[index].SegmentFareType;
                     to[index].UapiSegmentRefKey = from[index].UapiSegmentRefKey;
+                    to[index].Inclusions = from[index].Inclusions;
                 }
             }
         }
